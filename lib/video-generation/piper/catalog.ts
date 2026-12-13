@@ -231,10 +231,29 @@ const VOICES_BASE = 'https://huggingface.co/rhasspy/piper-voices/resolve/main';
 
 // The exact hosts a hop of each publisher may reach. `objects.githubusercontent.com` and
 // `release-assets.githubusercontent.com` are GitHub's own release-asset hosts; the Hugging Face
-// hosts are the `lfsDomains` of the Hub's published `.well-known/meta.json`, the list the image
-// slice already carries.
+// hosts are the `cdnDomains` AND `lfsDomains` of the Hub's published `.well-known/meta.json`, the
+// same set `wan/catalog.ts` pins.
+//
+// WHY BOTH LISTS AND NOT JUST THE FIVE `lfsDomains`: a `resolve/` URL does not answer with the object
+// host. `huggingface.co/rhasspy/piper-voices/resolve/...` answers `302` to the Hub's CDN
+// (`us.aws.cdn.hf.co` today), so pinning only the five object hosts refused every voice download —
+// after the binary from GitHub had already reached 100%.
 const GITHUB_ASSET_HOSTS = Object.freeze(['objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
 const HUB_ASSET_HOSTS = Object.freeze([
+  // cdnDomains
+  'aws.cdn.hf.co',
+  'us.aws.cdn.hf.co',
+  'us-east-1.aws.cdn.hf.co',
+  'us-west-2.aws.cdn.hf.co',
+  'eu-west-3.aws.cdn.hf.co',
+  'ap-southeast-1.aws.cdn.hf.co',
+  'us.gcp.cdn.hf.co',
+  'us-east1.us.gcp.cdn.hf.co',
+  'us-central1.us.gcp.cdn.hf.co',
+  'us-west4.us.gcp.cdn.hf.co',
+  'europe-west4.us.gcp.cdn.hf.co',
+  'asia-southeast1.us.gcp.cdn.hf.co',
+  // lfsDomains, the hosts that serve the objects themselves
   'cdn-lfs.hf.co',
   'cdn-lfs-us-1.hf.co',
   'cdn-lfs-eu-1.hf.co',

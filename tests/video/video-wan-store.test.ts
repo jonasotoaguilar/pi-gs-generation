@@ -35,6 +35,7 @@ const {
   acceptComponent,
   componentPath,
   discardPartials,
+  ensureModelsDir,
   modelsDir,
   remove,
   status,
@@ -317,5 +318,38 @@ describe('the one place a part file becomes an installed component', () => {
     assert.equal(fs.existsSync(encoderPart), false);
     assert.equal(fs.existsSync(componentPath(root, Q4_MODEL)), true, 'an installed file is never touched');
     assert.equal(status(Q4, root).state, 'not installed');
+  });
+});
+
+// S13 — the FIRST install on a machine has no models directory yet, and creating it is this store's
+// job. It used to fail: `ensurePlainDir` created every level BELOW the root and never the root, so the
+// first mkdir had no parent and the whole install stopped with a sentence that named nothing.
+describe('the models directory where nothing was ever installed (S13)', () => {
+  test('a root that does not exist yet is created, private, with its own wan/ directory', () => {
+    const base = path.join(scratchDir(), 'agent', 'video', 'models');
+    assert.equal(fs.existsSync(base), false, 'the fixture starts with no root at all');
+    const dir = ensureModelsDir(base);
+    assert.equal(dir, modelsDir(base), 'the answer is the pool directory under the root');
+    assert.equal(fs.statSync(base).isDirectory(), true, 'the root itself was created');
+    assert.equal(fs.statSync(base).mode & 0o777, 0o700, 'and private');
+    assert.equal(fs.statSync(dir).isDirectory(), true, 'the pool directory exists');
+    assert.equal(fs.readdirSync(dir).length, 0, 'and it is empty, not half-installed');
+  });
+
+  test('a root that cannot be created names the path and the errno, and never says "piper"', () => {
+    const blocker = path.join(scratchDir(), 'blocker');
+    fs.writeFileSync(blocker, 'not a directory');
+    const base = path.join(blocker, 'models');
+    assert.throws(
+      () => ensureModelsDir(base),
+      (error) => {
+        assert.equal(error.code, 'install_root_unavailable');
+        assert.match(error.message, /Wan models directory could not be created at /, 'it says WHAT could not be created');
+        assert.match(error.message, new RegExp(base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'and names the path');
+        assert.match(error.message, /ENOTDIR|ENOENT|EACCES/, 'and the errno code');
+        assert.doesNotMatch(error.message, /piper/i, 'a Wan failure is never a sentence about piper');
+        return true;
+      },
+    );
   });
 });

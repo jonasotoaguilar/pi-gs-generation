@@ -552,9 +552,13 @@ async function chooseLocal({ ui, row, root, entries, transport, runtimeMissing, 
   // once, and only then does the model download start; a runtime that cannot be installed downloads
   // NOTHING and leaves the entry not installed, with the one sentence that names the remedy.
   if (missing) {
+    // S15: the panel paints BEFORE the installer runs. `ensureRuntime` can spend a minute in npm and
+    // has no bytes to report, so without this line the panel froze on the confirmation page and the
+    // next thing a person saw was the refusal — the exact report that opened this task.
+    setStatus(ui, "image-generation: installing the local image runtime");
     const answer = await ensureRuntime();
     if (!isPlainObject(answer) || answer.ok !== true) {
-      notify(ui, isPlainObject(answer) && isNonblank(answer.message) ? answer.message : runtimeFailure, 'error');
+      notify(ui, isPlainObject(answer) && isNonblank(answer.message) ? answer.message : runtimeFailure, "error");
       return false;
     }
   }

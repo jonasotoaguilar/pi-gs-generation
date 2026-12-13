@@ -339,9 +339,10 @@ function readCredential(registry, providerId) {
 // Every roster entry is a KEY provider — `openai`, `google` and `openrouter` alike. A configured
 // non-OAuth credential is `ready`; a configured OAuth login is `no key`, because Pi's plan-sharing
 // login carries no images; `configured: false` is `no key`; a registry that cannot answer is
-// `unconfigured`, never ready.
-function statusFor(definition, registry) {
-  const credential = readCredential(registry, definition.credential.provider);
+// `unconfigured`, never ready. `read` is the credential this caller already read, so a report that
+// needs both the status and whether Pi answered reads the registry ONCE.
+function statusFor(definition, registry, read = undefined) {
+  const credential = read ?? readCredential(registry, definition.credential.provider);
   if (!credential.answered) return STATUS.UNCONFIGURED;
   if (!credential.present) return STATUS.NO_KEY;
   return credential.oauth ? STATUS.NO_KEY : STATUS.READY;
@@ -402,6 +403,13 @@ function hostedModels(definition, registry) {
 // provider while one of its logins is present would make the tool unusable right after a login. A
 // caller that names one id asks about that one alone.
 function subscriptionStatus(registry, providerId) {
+  return subscriptionReport(registry, providerId).status;
+}
+
+// The same answer, WITH whether Pi answered: `no-login` is Pi saying the logins hold nothing, and
+// `unconfigured` with `answered: false` is Pi not having been asked at all. Only the first is a
+// reason to tell a person to sign in.
+function subscriptionReport(registry, providerId) {
   const ids = isNonblank(providerId)
     ? [providerId]
     : [SUBSCRIPTION_IMAGE_LOGIN_ID, SUBSCRIPTION_PROVIDER_ID];
@@ -410,9 +418,9 @@ function subscriptionStatus(registry, providerId) {
     const credential = readCredential(registry, id);
     if (!credential.answered) continue;
     answered = true;
-    if (credential.present && credential.oauth) return STATUS.READY;
+    if (credential.present && credential.oauth) return { status: STATUS.READY, answered: true };
   }
-  return answered ? STATUS.NO_LOGIN : STATUS.UNCONFIGURED;
+  return { status: answered ? STATUS.NO_LOGIN : STATUS.UNCONFIGURED, answered };
 }
 
 // Readiness for ONE provider, read the same local way the roster reads it, and the
@@ -429,6 +437,17 @@ function readiness(providerId, registry) {
     ready: status === STATUS.READY,
     message: status === STATUS.READY ? '' : notReadyMessage({ id: definition.id, status }),
   };
+}
+
+// The same readiness, WITH whether Pi answered at all. `unconfigured` is two different facts — a
+// registry that said the provider holds no credential, and a registry that could not be asked (an
+// absent registry, a missing method, a throw) — and the tool must not report the second one as the
+// first: a signed-in person would be told to connect a provider they already connected.
+function readinessReport(providerId, registry) {
+  const definition = DEFINITIONS.find((candidate) => candidate.id === providerId);
+  if (!definition) return null;
+  const credential = readCredential(registry, definition.credential.provider);
+  return { status: statusFor(definition, registry, credential), answered: credential.answered };
 }
 
 // What the tool's model enum may offer from the settings block. The block stores the id
@@ -815,6 +834,8 @@ module.exports = {
   providerOf,
   qualifySelection,
   readiness,
+  readinessReport,
   statusFor,
+  subscriptionReport,
   subscriptionStatus,
 };

@@ -73,9 +73,11 @@ function registerVideoGeneration(pi: VideoHost) {
     // An unloadable tool module leaves the command, the other tool and the package exactly as they were.
   }
   // `video_compose`: no credential of its own (the engine is ffmpeg, or HyperFrames through npx),
-  // so it registers whatever happened to its sibling.
+  // so it registers whatever happened to its sibling. Its refusal is kept for the gate below: a
+  // slice with neither tool has nothing to gate.
+  let composeTool = false;
   try {
-    libRequire("video-generation/compose-tool.js").registerVideoComposeTool(pi);
+    composeTool = libRequire("video-generation/compose-tool.js").registerVideoComposeTool(pi) === true;
   } catch {
     // An unloadable tool module leaves the command, the other tool and the package exactly as they were.
   }
@@ -87,6 +89,20 @@ function registerVideoGeneration(pi: VideoHost) {
     libRequire("skill-triggers/register.js").registerSkillTriggers(pi, { skill: "video-generation" });
   } catch {
     // An unloadable trigger module costs the reminder, never a tool or the command.
+  }
+  // THE SKILL GATE (S9): both tools of this slice are documented by the ONE `video-generation` skill,
+  // so both are refused at `tool_call` until this session read `skills/video-generation/SKILL.md`.
+  // Registered only when at least one tool exists — a slice the host refused has nothing to gate —
+  // and a gate that cannot load costs the refusal, never a tool.
+  if (assetsTool || composeTool) {
+    try {
+      libRequire("skill-gate/register.js").registerSkillGate(pi, {
+        skill: "video-generation",
+        tools: ["video_assets", "video_compose"],
+      });
+    } catch {
+      // An unloadable gate module leaves both tools serving as they did before.
+    }
   }
   // A refused `video_assets` never attaches the login event; a host without the lifecycle or the
   // provider API attaches none either. Both tools keep serving every operation that needs no key.

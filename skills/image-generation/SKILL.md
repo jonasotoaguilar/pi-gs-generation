@@ -11,6 +11,7 @@ metadata:
 
 - Use when the person asks for a raster image of any kind: a brand mark, an app icon or favicon set, a web hero, a section background, a social or OG card, a product shot, a mockup, an ad or store image, an illustration, a comic panel or sequence, or a game asset (sprite, tile, environment, UI kit, effect, portrait).
 - Every image comes from one tool, `image_generate`. It has no provider and no model parameter: it dispatches through the provider selected in `/image-generation`.
+- `image_generate` is a CODEMODE tool: it is not in your declared tool list and cannot be called directly. Every call is a codemode script that awaits `tools.image_generate({ prompt, saveDir, ... })` — the method takes one object with the tool's arguments, and the result is what the call resolves to. Calling it before this skill was read is refused by the tool itself.
 - Not for geometry that belongs in source: a mark, icon or favicon built from paths, a diagram, a layout. That is code plus the design skill's logo workflow, not image generation; this skill owns the raster side of a brand (`references/brand-assets.md`).
 - Not to look at an image you were handed: use `read`. The product of the session is an approved file with a recorded recipe, not a picture.
 

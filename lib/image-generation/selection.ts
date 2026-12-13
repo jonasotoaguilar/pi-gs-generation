@@ -50,13 +50,15 @@ const MESSAGES = Object.freeze({
 // The readiness of each external provider, in roster order, read the same local way the roster reads
 // it: `codex` from the subscription login (`openai-codex`), the other three from their own Pi
 // provider. A registry that throws, is absent, or answers something this build does not understand
-// is `unconfigured`, never ready.
+// is `unconfigured`, never ready — and it is also marked `answered: false`, so the refusal a caller
+// writes can tell "Pi said there is nothing" from "Pi could not be asked" (S17).
 function externalReadiness(registry: unknown) {
   return EXTERNAL_ORDER.map((id) => {
-    const status = id === providers.SUBSCRIPTION_SELECTION_ID
-      ? providers.subscriptionStatus(registry)
-      : (providers.readiness(id, registry) ?? { status: providers.STATUS.UNCONFIGURED }).status;
-    return { id, status, ready: status === providers.STATUS.READY };
+    const report = id === providers.SUBSCRIPTION_SELECTION_ID
+      ? (providers.subscriptionReport ? providers.subscriptionReport(registry) : { status: providers.subscriptionStatus(registry), answered: true })
+      : (providers.readinessReport ? providers.readinessReport(id, registry) : null) ?? { status: providers.STATUS.UNCONFIGURED, answered: true };
+    const status = report.status ?? providers.STATUS.UNCONFIGURED;
+    return { id, status, ready: status === providers.STATUS.READY, answered: report.answered !== false };
   });
 }
 
@@ -116,7 +118,6 @@ function resolveSelection({ storedProject, storedGlobal, externals, locals }: Se
     const id = localIdOf(provider);
     return id !== '' && installed.includes(id);
   };
-
   if (project !== '' && usable(project)) return { provider: project, scope: 'project', changed: false, writeTo: '' };
   if (global !== '' && usable(global)) {
     // The project held a value that is no longer usable: it is the document the caller replaces.

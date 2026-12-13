@@ -544,7 +544,10 @@ test('12. /image-generation downloads through this transport, with progress and 
   assert.equal(fetchImpl.calls.length, 1, 'the install went through the shipped transport');
   assert.equal(fetchImpl.calls[0].url, SOURCE);
   assert.deepEqual(fs.readFileSync(path.join(f.modelsRoot, 'tiny.gguf')), Buffer.concat([bytesOf(2048, 1), bytesOf(2048, 2)]));
-  const progress = ui.statuses.filter((entry) => entry.text !== undefined).map((entry) => entry.text);
+  // S15: the install paints its own frame first, so the DOWNLOAD lines are selected by their prefix.
+  const progress = ui.statuses
+    .filter((entry) => typeof entry.text === 'string' && entry.text.startsWith('image-generation: downloading'))
+    .map((entry) => entry.text);
   assert.equal(progress[0], 'image-generation: downloading Tiny Model 0%', 'progress starts at zero');
   assert.equal(progress[progress.length - 1], 'image-generation: downloading Tiny Model 100%', 'and ends at the whole file');
   assert.deepEqual(ui.notifications.map((entry) => entry.text), ['Tiny Model is installed.']);
@@ -574,7 +577,10 @@ test('13. the progress line shows bytes, not a percentage, when the source decla
     ui,
   });
 
-  const progress = ui.statuses.filter((entry) => entry.text !== undefined).map((entry) => entry.text);
+  // S15: the install paints its own frame first, so the DOWNLOAD lines are selected by their prefix.
+  const progress = ui.statuses
+    .filter((entry) => typeof entry.text === 'string' && entry.text.startsWith('image-generation: downloading'))
+    .map((entry) => entry.text);
   const afterFirst = progress.slice(1);
   assert.ok(afterFirst.length >= 2, 'progress is still reported while the bytes arrive');
   for (const line of afterFirst) {

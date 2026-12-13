@@ -1500,3 +1500,46 @@ describe('the promotion boundary', () => {
     assert.deepEqual(fs.readdirSync(outside), [], 'nothing was created behind the link');
   });
 });
+
+// S13/S14 — the same first-install root, and the hosts a Hugging Face voice really redirects to.
+describe('the install root on a machine that has none (S13)', () => {
+  test('prepareExtract creates the root and its own tree the first time', () => {
+    const base = path.join(scratchDir(), 'agent', 'video', 'models');
+    assert.equal(fs.existsSync(base), false, 'the fixture starts with no root at all');
+    const dir = prepareExtract({ root: base, platform: 'linux-x64' });
+    assert.equal(fs.statSync(base).isDirectory(), true, 'the root itself was created');
+    assert.equal(fs.statSync(base).mode & 0o777, 0o700, 'and private');
+    assert.equal(path.dirname(dir).endsWith(path.join('piper', 'linux-x64')), true, 'the scratch directory is under the platform tree');
+  });
+
+  test('a root under a regular file names the path and the errno', () => {
+    const blocker = path.join(scratchDir(), 'blocker');
+    fs.writeFileSync(blocker, 'not a directory');
+    const base = path.join(blocker, 'models');
+    assert.throws(
+      () => prepareExtract({ root: base, platform: 'linux-x64' }),
+      (error) => {
+        assert.equal(error.code, 'install_root_unavailable');
+        assert.match(error.message, /could not be created at /, 'it says WHAT could not be created');
+        assert.match(error.message, /ENOTDIR|ENOENT|EACCES/, 'and the errno code');
+        return true;
+      },
+    );
+  });
+});
+
+// S14 — the guard stays exact; what changed is the list it compares against. A voice download from
+// the Hub answers `302` to a CDN host, and pinning only the object hosts refused every voice.
+describe('the hosts a voice row pins (S14)', () => {
+  test('every voice file pins the Hub CDN hosts, not just the object hosts', () => {
+    const voices = CATALOG.voices;
+    assert.ok(voices.length > 0, 'the catalog ships voices');
+    const files = voices.flatMap((voice) => voice.files);
+    for (const file of files) {
+      assert.equal(file.redirectHosts.includes('us.aws.cdn.hf.co'), true, `${file.name} accepts the host the Hub really redirects to`);
+      for (const host of ['cdn-lfs.hf.co', 'transfer.xethub.hf.co']) {
+        assert.equal(file.redirectHosts.includes(host), true, `${file.name} still accepts ${host}`);
+      }
+    }
+  });
+});

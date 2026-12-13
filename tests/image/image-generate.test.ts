@@ -275,7 +275,7 @@ describe('the image tool declares one fixed surface', () => {
 });
 
 describe('the provider is the one /image-generation selected, resolved on the call', () => {
-  const NO_PROVIDER = 'image_generate has no image provider configured: connect one with /login or add an API key in Pi, or install a local model with /image-generation. Nothing was sent.';
+  const NO_PROVIDER = 'image_generate has no image provider configured: connect one with /login or add an API key in Pi, or install a local model with /image-generation. Nothing was sent. Asked: codex: could not be asked, openai: could not be asked, google: could not be asked, openrouter: could not be asked.';
 
   test('nothing configured is the no-provider sentence, and nothing is opened or sent', async () => {
     const agentRoot = scratchRoot();

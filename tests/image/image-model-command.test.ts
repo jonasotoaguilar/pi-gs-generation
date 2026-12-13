@@ -647,7 +647,9 @@ test('8. install reports progress, installs on success, and one escape cancels i
   assert.equal(transport.calls.length, 1);
   assert.match(transport.calls[0].source, /^https:\/\/example\.invalid\//, 'the catalog states the source');
   assert.equal(transport.calls[0].expectedBytes, 4096);
-  const progress = ui.statuses.filter((entry) => entry.text !== undefined);
+  const progress = ui.statuses.filter(
+    (entry) => typeof entry.text === 'string' && entry.text.startsWith('image-generation: downloading'),
+  );
   assert.ok(progress.length >= 2, 'progress is reported while the bytes arrive');
   assert.match(progress[0].text, /^image-generation: downloading Tiny Model 0%$/);
   assert.match(progress[progress.length - 1].text, /^image-generation: downloading Tiny Model 100%$/);
@@ -1507,8 +1509,16 @@ test('18e. ensureRuntime answers exactly the three reasons, and success only whe
     const failure = await runtimeInstall.ensureRuntime({ env, fs: fsSeam, probe: () => null, install: async () => answer });
     assert.equal(failure.ok, false, reason);
     assert.equal(failure.reason, reason);
-    assert.equal(failure.message, RUNTIME_FAILED(prefix), `${reason}: the one sentence, with the path filled in`);
+    // S15: the sentence still names the remedy and the exact command, and the two reasons a person
+    // could not have guessed now name THEMSELVES. The child's own stream is never carried.
+    assert.ok(
+      failure.message.startsWith('The local image runtime could not be installed, so no model was downloaded'),
+      `${reason}: the one sentence`,
+    );
+    assert.ok(failure.message.includes(prefix), `${reason}: the path is filled in`);
     assert.equal(failure.message.includes('\n'), false, `${reason}: one line`);
+    if (reason === 'no-npm') assert.match(failure.message, /\(ENOENT\)/, 'a missing npm is named as such');
+    if (reason === 'still-missing') assert.match(failure.message, /binding still does not load/, 'and so is a binding that will not resolve');
   }
 
   // A prefix that cannot be created is `install-failed` before anything is spawned.

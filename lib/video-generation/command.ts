@@ -242,6 +242,18 @@ function hyperframesConfirmationLines() {
 // into any of these, and the two refusals name what they are about. No sentence repeats a state
 // a row already shows (`no key`, `not installed`, `ready`) and none describes an action the person
 // can see; a refusal names the cause or the next action instead.
+// How much of a child's own output a refusal carries: enough for the cause, short enough to read.
+const CHILD_TAIL_CHARS = 400;
+
+// The one line of a failed installer's own output: the cause as the child stated it. Read from stderr
+// first, then stdout, because a package that dies while installing usually writes there; flattened so
+// a multi-line report cannot break the sentence it rides in. Nothing else is ever appended.
+function childTail(outcome) {
+  if (!isPlainObject(outcome)) return '';
+  const raw = typeof outcome.stderr === 'string' && outcome.stderr.trim() !== '' ? outcome.stderr : typeof outcome.stdout === 'string' ? outcome.stdout : '';
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
 const MESSAGES = Object.freeze({
   picker_failed: 'video-generation could not show its picker; nothing was changed.',
   not_ready: (label, state) => {
@@ -256,6 +268,20 @@ const MESSAGES = Object.freeze({
   // A host with no picker has no row to show the install on, so this notice is its only carrier.
   installed: (label) => `${label} is installed.`,
   install_failed: (label) => `${label} could not be installed; nothing was installed.`,
+  // S1/S16 — the same refusal WITH what the installer said. The fixed sentence above is what a
+  // person saw for a package that cannot even be installed on this Node: nothing to act on. The exit
+  // code and a bounded, ANSI-free tail of the child's own stderr are the cause, and neither is a
+  // credential or a path this package chose.
+  install_failed_detail: (label, exitCode, detail) => {
+    const code = Number.isInteger(exitCode) ? `${label} could not be installed (exit ${exitCode})` : `${label} could not be installed`;
+    const flat = typeof detail === 'string' ? detail.replace(/\s+/g, ' ').trim() : '';
+    // Bounded HERE, where the text is rendered: a package that dumps a thousand lines of build log
+    // must not turn a refusal into a wall.
+    const tail = flat.length <= CHILD_TAIL_CHARS ? flat : `…${flat.slice(-CHILD_TAIL_CHARS)}`;
+    return tail === ''
+      ? `${code}; nothing was installed.`
+      : `${code}; nothing was installed. Its own words: ${tail}`;
+  },
   cancelled: 'Installation cancelled; nothing was installed.',
   no_pinned: (label) => `No pinned download exists for ${label}, so nothing was installed.`,
   global_saved: (key, label) => `Saved ${key} = ${label} as the global default.`,
@@ -709,6 +735,48 @@ function progressStatus(view) {
   return isNonblankString(state.item) ? `${who} · ${state.item}` : who;
 }
 
+// S3 — the install overlay is a PANEL, not a column of bare rows: the same border glyphs, the same
+// colour roles and the same key legend row as the pickers of this package. The facts are still the
+// ones `progressLines` states, so nothing about what an install reports changes; the frame is drawn
+// around them, and the legend replaces the loose `esc cancel` line the row list ended with.
+function framedProgressRows(view, theme, width) {
+  const state = isPlainObject(view) ? view : {};
+  const border = (text) => palette.paint(theme, 'border', text);
+  const box = Math.max(16, Number.isInteger(width) && width > 0 ? width : 60);
+  const inner = Math.max(1, box - 4);
+  const heading = isNonblankString(state.phase) ? state.phase : 'Installing';
+  const shown = fitPlain(heading, Math.max(1, inner - 8));
+  const headFill = Math.max(0, inner - plainLength(shown) - 7);
+  const rows = [
+    `${border('╭─')} ${palette.title(theme, shown)} ${border('─'.repeat(headFill))} ${palette.key(theme, 'esc')} ${border('─╮')}`,
+  ];
+
+  // The body is the same row list, painted per role, with the bar split so its filled cells carry the
+  // accent and its empty cells the dim role the other bars of this package use.
+  for (const row of progressLines(state)) {
+    if (row === PROGRESS_CANCEL) continue;
+    const plainRow = padPlain(fitPlain(row, inner), inner);
+    if (row.includes(BAR_EMPTY) || row.includes(BAR_FILLED)) {
+      const filled = row.slice(0, row.length - row.replace(new RegExp(`[${BAR_FILLED}]`, 'g'), '').length);
+      const rest = row.slice(filled.length);
+      const painted = `${palette.paint(theme, 'accent', filled)}${palette.paint(theme, 'dim', rest)}`;
+      rows.push(`${border('│')} ${painted}${' '.repeat(Math.max(0, inner - plainLength(row)))} ${border('│')}`);
+      continue;
+    }
+    const role = state.command !== undefined && row === state.command ? 'muted' : 'value';
+    rows.push(`${border('│')} ${palette.paint(theme, role, plainRow)} ${border('│')}`);
+  }
+
+  // The legend entry carries the same shape every other panel's legend does, so the palette decides
+  // its role and its compaction exactly as it does elsewhere.
+  const entries = Object.freeze([Object.freeze({ key: 'esc', text: 'esc cancel', short: 'esc cancel', priority: 80 })]);
+  const paintedLegend = palette.legendRow(theme, entries, inner, plainLength);
+  const plainLegend = palette.legendRow(null, entries, inner, plainLength);
+  rows.push(`${border('│')} ${paintedLegend}${' '.repeat(Math.max(0, inner - plainLength(plainLegend)))} ${border('│')}`);
+  rows.push(border(`╰${'─'.repeat(Math.max(0, box - 2))}╯`));
+  return rows;
+}
+
 // The overlay while an install runs. A host with `ui.custom` gets a component that paints the lines
 // above and answers escape with the caller's cancel; a host without it gets the same facts through
 // `setStatus`. Closing is idempotent, so every path can close it exactly once.
@@ -751,12 +819,12 @@ function createInstallProgress(session, initial) {
 
   if (!overlay) {
     try {
-      session.ui.custom((hostTui, _theme, _keybindings, done) => {
+      session.ui.custom((hostTui, hostTheme, _keybindings, done) => {
         tui = hostTui;
         finish = done;
         return {
           render(width) {
-            const rows = progressLines(state);
+            const rows = framedProgressRows(state, hostTheme, width);
             if (!Number.isInteger(width) || width <= 0) return rows;
             return rows.map((row) => (row.length > width ? row.slice(0, width) : row));
           },
@@ -1399,7 +1467,7 @@ function createInstaller({ installRoot, catalog, fetchImpl, platform, resolveEng
       throw new WorkspaceError('install_cancelled', MESSAGES.cancelled);
     }
     if (!isPlainObject(outcome) || outcome.status !== 0 || (outcome.error !== null && outcome.error !== undefined)) {
-      throw new WorkspaceError('hyperframes_install_failed', MESSAGES.install_failed('HyperFrames'));
+      throw new WorkspaceError('hyperframes_install_failed', MESSAGES.install_failed_detail('HyperFrames', isPlainObject(outcome) ? outcome.status : null, childTail(outcome)));
     }
     return { mode: 'engine' };
   }

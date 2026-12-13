@@ -1157,6 +1157,11 @@ function createVideoAssetsTool(deps) {
     label: TOOL_LABEL,
     description: DESCRIPTION,
     parameters: parametersFor(),
+    // CODEMODE ONLY: discovered by reading the `video-generation` skill, reached from a codemode
+    // script, never declared on every turn before that skill was read (`docs/extensions.md`,
+    // "Tool Exposure"). The exposure decides who may call it; the parameters and the result are the
+    // ones this descriptor keeps.
+    exposure: 'codemode',
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       return executeVideoAssets({ deps: settings, params, ctx, signal });
     },

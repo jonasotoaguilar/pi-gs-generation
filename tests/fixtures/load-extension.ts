@@ -107,6 +107,10 @@ async function loadExtension(pi: any, options: { libDir?: string; entries?: stri
       registerEntryRenderer: (type, renderer) => { entryRenderers.set(type, renderer); },
       appendEntry: (customType, data) => { entriesSeen.push({ customType, data }); },
       on: (event, handler) => { hooks.push([event, handler]); },
+      // Pi's own view of what it holds: the registered tools as they were handed over, `exposure`
+      // and `namespace` included. A suite reads the declared list off it, since Pi derives that
+      // list from `exposure`.
+      getAllTools: () => [...tools.values()],
       ...pi,
     };
     for (const [index, entryPath] of entries.entries()) {
