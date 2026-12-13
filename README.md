@@ -38,7 +38,7 @@ choices are offered through `ui.select`.
 | What | Where |
 | --- | --- |
 | Providers, models, defaults | `imageGeneration` and `videoGeneration` blocks in `<agent dir>/settings.json`, and in `<cwd>/.pi/settings.json` for a trusted project. `<agent dir>` is `PI_CODING_AGENT_DIR` or `~/.pi/agent`. |
-| Local image models | `<agent dir>/image-models` |
+| Local image models | the `image` models directory inside `<agent dir>` |
 | Generated images | `<agent dir>/generated-images/<session id>/` |
 | Video roots and cache | `<cwd>/.pi/video`, `<agent dir>/video/{cache,models}` |
 
