@@ -63,11 +63,33 @@ const MESSAGES = Object.freeze({
 
 // The store's own name for a refused install, so a caller can tell it from a transport failure by
 // `name` while both remain the ONE refusal type of this slice.
+//
+// A refusal MAY carry its own sentence, and only one kind does: a directory this package could not
+// create names the path and the errno code, because the fixed sentence hid the cause and left a
+// person with nothing to act on (S13). Nothing else from the file system is ever formatted in — not
+// an OS message, not a path the caller did not hand us — and `target`/`errno` are kept as separate
+// fields so a caller that borrows this refusal can re-word it in its own vocabulary.
 class StoreError extends WorkspaceError {
-  constructor(code) {
-    super(code, MESSAGES[code] ?? MESSAGES.install_write_failed);
+  constructor(code, message = '', facts = null) {
+    super(code, typeof message === 'string' && message !== '' ? message : MESSAGES[code] ?? MESSAGES.install_write_failed);
     this.name = 'StoreError';
+    if (facts !== null && typeof facts === 'object') {
+      this.target = typeof facts.target === 'string' ? facts.target : '';
+      this.errno = typeof facts.errno === 'string' ? facts.errno : '';
+    }
   }
+}
+
+// The one refusal a failed mkdir raises: WHAT could not be created, and the errno code the OS
+// answered. The code is a fixed token (`ENOENT`, `EACCES`, `ENOTDIR`), never the OS's own sentence.
+function createFailed(target, error) {
+  const errno = error !== null && typeof error === 'object' && typeof error.code === 'string' ? error.code : '';
+  const where = `The piper install directory could not be created at ${target}`;
+  return new StoreError(
+    'install_root_unavailable',
+    errno === '' ? `${where}.` : `${where} (${errno}).`,
+    { target, errno },
+  );
 }
 
 function isPlainObject(value) {
@@ -198,10 +220,33 @@ function partialPath(target) {
 function ensureDir(target) {
   try {
     fs.mkdirSync(target, { recursive: true, mode: 0o700 });
-  } catch {
-    throw new StoreError('install_root_unavailable');
+  } catch (error) {
+    throw createFailed(target, error);
   }
   return target;
+}
+
+// The ROOT itself, created the first time an install runs. `resolveRoot` already allows a root that
+// does not exist and proves every ancestor above it is a real directory, so this cannot follow a link
+// that was already planted; what it creates is checked with lstat like every step below it, and a
+// root that came out as a link or as something else is refused rather than written through.
+//
+// `recursive` is what makes a first install possible at all: `resolveRoot` accepts a root whose
+// intermediate levels are missing too, and a non-recursive mkdir there would answer ENOENT for a
+// directory nobody asked to exist.
+function ensureRoot(root) {
+  const base = resolveRoot(root);
+  if (statsOf(base) !== null) return base;
+  try {
+    fs.mkdirSync(base, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    throw createFailed(base, error);
+  }
+  const created = statsOf(base);
+  if (created === null || !created.isDirectory() || created.isSymbolicLink()) {
+    throw new StoreError('install_outside_root');
+  }
+  return base;
 }
 
 // A directory this package creates or reuses must be a REAL directory at every level: a symlink
@@ -209,7 +254,9 @@ function ensureDir(target) {
 // base down is inspected with lstat, which never follows a link, and a link is refused rather than
 // walked through.
 function ensurePlainDir(base, target) {
-  const root = resolveRoot(base);
+  // The root comes FIRST: it is the one component this walk below cannot create for itself, and a
+  // root that does not exist yet is the normal case on a machine that never installed anything.
+  const root = ensureRoot(base);
   const where = inside(root, path.resolve(target));
   let current = root;
   for (const segment of path.relative(root, where).split(path.sep).filter(Boolean)) {
@@ -223,8 +270,8 @@ function ensurePlainDir(base, target) {
     if (stats === null) {
       try {
         fs.mkdirSync(current, { mode: 0o700 });
-      } catch {
-        throw new StoreError('install_root_unavailable');
+      } catch (error) {
+        throw createFailed(current, error);
       }
       continue;
     }

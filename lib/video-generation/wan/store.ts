@@ -48,6 +48,7 @@ const MODELS_DIR = 'wan';
 // ever printed.
 const MESSAGES = Object.freeze({
   install_root_invalid: 'Refused: the Wan models directory is not a directory path this store can use.',
+  install_root_unavailable: 'The Wan models directory could not be created or used.',
   install_outside_root: 'Refused: that path is not directly inside the Wan models directory.',
   install_write_failed: 'The Wan model could not be written; nothing was installed.',
   install_not_a_file: 'Refused: that path is not a regular file.',
@@ -66,9 +67,13 @@ const STORE_CODES = Object.freeze({
 });
 
 class StoreError extends WorkspaceError {
-  constructor(code) {
-    super(code, MESSAGES[code] ?? MESSAGES.install_write_failed);
+  constructor(code, message = '', facts = null) {
+    super(code, typeof message === 'string' && message !== '' ? message : MESSAGES[code] ?? MESSAGES.install_write_failed);
     this.name = 'StoreError';
+    if (facts !== null && typeof facts === 'object') {
+      this.target = typeof facts.target === 'string' ? facts.target : '';
+      this.errno = typeof facts.errno === 'string' ? facts.errno : '';
+    }
   }
 }
 
@@ -118,9 +123,22 @@ function modelsDir(root) {
 }
 
 // `<root>/wan/`, created private the first time and reused after that, never through a link.
+// The directory rules (and the mkdir itself) belong to the piper store, which this pool borrows;
+// its REFUSAL does not, so a root this pool cannot create is re-worded in this store's vocabulary.
+// A Wan failure that says "piper" is a sentence about the wrong part of the package.
 function ensureModelsDir(root) {
   const base = baseOf(root);
-  return ensurePlainDir(base, path.join(base, MODELS_DIR));
+  try {
+    return ensurePlainDir(base, path.join(base, MODELS_DIR));
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.name === 'StoreError' && error.code === 'install_root_unavailable') {
+      const target = typeof error.target === 'string' && error.target !== '' ? error.target : base;
+      const errno = typeof error.errno === 'string' ? error.errno : '';
+      const where = `The Wan models directory could not be created at ${target}`;
+      throw new StoreError('install_root_unavailable', errno === '' ? `${where}.` : `${where} (${errno}).`, { target, errno });
+    }
+    throw error;
+  }
 }
 
 // One component file, by the name its row states.
