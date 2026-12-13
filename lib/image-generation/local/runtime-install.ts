@@ -78,10 +78,30 @@ const manualCommand = binding.manualCommand;
 // add to it.
 const npmArgv = binding.npmArgv;
 
+// The cause, as FIXED FACTS and never as the child's own stream: the exit code, the errno, or the
+// timeout. Raw npm output is deliberately not carried — this package formats no child output into an
+// answer, and a registry line can hold a token.
+function installDetail(error: unknown) {
+  const facts = [];
+  if (error !== null && typeof error === 'object') {
+    const code = (error as Record<string, any>).code;
+    if (typeof code === 'number') facts.push(`exit ${code}`);
+    else if (typeof code === 'string' && code !== '') facts.push(code);
+    if ((error as Record<string, any>).killed === true) facts.push('stopped at the timeout');
+  }
+  return facts.join('; ');
+}
+
 // The ONE sentence a failed install posts, whichever of the three reasons it was: it names the
-// remedy and the exact command, with the path filled in, and carries nothing the child said.
-function failureMessage(prefix: string) {
-  return `The local image runtime could not be installed, so no model was downloaded: run \`${manualCommand(prefix)}\` and try again.`;
+// remedy and the exact command, with the path filled in. It ALSO carries why, when the child said
+// why: the fixed sentence alone left a person with nothing to act on (S15). With no detail the
+// sentence is byte for byte the one this module always posted.
+function failureMessage(prefix: string, detail = '') {
+  const cause = typeof detail === 'string' ? detail.trim() : '';
+  const remedy = `run \`${manualCommand(prefix)}\` and try again.`;
+  return cause === ''
+    ? `The local image runtime could not be installed, so no model was downloaded: ${remedy}`
+    : `The local image runtime could not be installed, so no model was downloaded (${cause}): ${remedy}`;
 }
 
 // The default runner: a fixed argv through `execFile`, no shell, captured output, one bounded
@@ -172,11 +192,16 @@ async function ensureRuntime(options: unknown) {
   if (!isPlainObject(answer) || answer.ok !== true) {
     const error = isPlainObject(answer) ? answer.error : null;
     const missingNpm = error !== null && error !== undefined && typeof error === 'object' && error.code === 'ENOENT';
-    return { ok: false, reason: missingNpm ? 'no-npm' : 'install-failed', message: failureMessage(prefix) };
+    const detail = installDetail(error);
+    return {
+      ok: false,
+      reason: missingNpm ? 'no-npm' : 'install-failed',
+      message: failureMessage(prefix, detail),
+    };
   }
   // npm's exit code is not the promise: the binding must really resolve now, or nothing is downloaded.
   if (present()) return { ok: true };
-  return { ok: false, reason: 'still-missing', message: failureMessage(prefix) };
+  return { ok: false, reason: 'still-missing', message: failureMessage(prefix, 'npm reported success, but the binding still does not load') };
 }
 
 module.exports = {
@@ -188,6 +213,7 @@ module.exports = {
   createNpmInstall,
   ensureRuntime,
   failureMessage,
+  installDetail,
   installPrefix,
   manualCommand,
   npmArgv,

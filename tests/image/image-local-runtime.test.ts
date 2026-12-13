@@ -1021,3 +1021,27 @@ describe('the local route has no alpha option and writes png, and says so before
     assert.equal(textOf(present).includes('asset_report.py'), false, 'and no transparent background was requested, so nothing is claimed');
   });
 });
+
+// S15 — the refusal carries WHY. The fixed sentence named only the remedy, so a person whose npm
+// genuinely failed had nothing to act on; the child's own exit code and output are the cause.
+test('a failed runtime install carries the child\'s exit code and its own words', async () => {
+  const { failureMessage, installDetail } = require('../../lib/image-generation/local/runtime-install.ts');
+  const detail = installDetail({ code: 1 });
+  assert.match(detail, /exit 1/, 'the exit code is named');
+
+  const message = failureMessage('/agent/npm', detail);
+  assert.match(message, /could not be installed/, 'it still says what failed');
+  assert.match(message, /\(exit 1\)/, 'with the cause in parentheses');
+  assert.match(message, /npm install --prefix \/agent\/npm/, 'and the exact command that would fix it');
+
+  // With no detail the sentence is the one this module always posted — byte for byte, which the
+  // existing expectations in this file already pin by asserting it exactly.
+  const plain = failureMessage('/agent/npm');
+  assert.match(plain, /^The local image runtime could not be installed, so no model was downloaded: run `/);
+  assert.match(plain, /` and try again\.$/);
+  assert.doesNotMatch(plain, /\(/, 'no cause is invented when the child said nothing');
+
+  assert.match(installDetail({ code: 'ENOENT' }), /ENOENT/, 'a missing npm is its own fact');
+  assert.match(installDetail({ killed: true }), /timeout/, 'and so is the timeout');
+  assert.equal(installDetail({ code: 1, message: 'npm error /secret/token' }), 'exit 1', 'and the child\'s own stream is never carried');
+});
