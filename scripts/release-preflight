@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Release preflight: the tag, package.json, the repository field and the
+# artifact agree, and CI is green on the exact commit. Runs before anything is
+# published. Reads RELEASE_TAG, RELEASE_COMMIT, RELEASE_REPOSITORY, GH_TOKEN.
+set -euo pipefail
+
+: "${RELEASE_TAG:?RELEASE_TAG is required}"
+: "${RELEASE_COMMIT:?RELEASE_COMMIT is required}"
+: "${RELEASE_REPOSITORY:?RELEASE_REPOSITORY is required}"
+
+fail() { echo "::error::$*"; exit 1; }
+
+[[ "$RELEASE_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]] || fail "tag '$RELEASE_TAG' is not vX.Y.Z"
+tag_version="${BASH_REMATCH[1]}"
+
+version=$(node -p "require('./package.json').version")
+[[ "$version" == "$tag_version" ]] || fail "package.json version $version does not match tag $RELEASE_TAG"
+
+repo_url=$(node -p "const r=require('./package.json').repository; typeof r==='string'?r:(r&&r.url)||''")
+# Provenance binds to the public repository, matched case-sensitively.
+[[ "$repo_url" == *"$RELEASE_REPOSITORY"* ]] || fail "package.json repository '$repo_url' does not name $RELEASE_REPOSITORY"
+
+[[ "$(node -p "require('./package.json').license || ''")" != "" ]] || fail "package.json has no license"
+
+# This package has NO runtime dependency: it draws on the Pi host through its
+# two `peerDependencies`, which the host supplies and npm never installs. A
+# `dependencies` entry would therefore ship a tree this build never read, so the
+# field must be absent or empty at every publication.
+deps=$(node -p "JSON.stringify(require('./package.json').dependencies || {})")
+[[ "$deps" == '{}' ]] || fail "unexpected runtime dependencies: $deps"
+
+npm ci
+npm run typecheck
+npm run build
+npm test
+
+# The tarball ships `dist/`, `skills/` and `README.md`. `prepack` prints the
+# build's own report on stdout before the JSON listing, so the listing starts at
+# the first line that opens the array.
+listing=$(npm pack --dry-run --json 2>/dev/null | node -e '
+let raw = "";
+process.stdin
+  .on("data", (chunk) => (raw += chunk))
+  .on("end", () => {
+    const start = raw.search(/^\[/m);
+    if (start === -1) {
+      console.error("preflight: npm pack printed no JSON listing");
+      process.exit(1);
+    }
+    const paths = JSON.parse(raw.slice(start))[0].files.map((file) => file.path);
+    console.log(paths.join("\n"));
+  });
+')
+
+grep -q '^dist/' <<<"$listing" || fail "npm pack lists no dist/ files"
+grep -qx 'dist/extensions/image.mjs' <<<"$listing" || fail "npm pack does not list dist/extensions/image.mjs"
+grep -qx 'dist/extensions/video.mjs' <<<"$listing" || fail "npm pack does not list dist/extensions/video.mjs"
+grep -q '^skills/' <<<"$listing" || fail "npm pack lists no skills/ files"
+grep -qx 'README.md' <<<"$listing" || fail "npm pack does not list README.md"
+
+# `skills/**` carries Python scripts and JSON assets that ship as written, so it
+# stays; a bytecode cache beside them, and the repository's own working trees,
+# do not.
+if grep -E '(^|/)__pycache__(/|$)|\.pyc$' <<<"$listing"; then
+  fail "npm pack ships a Python bytecode cache that must stay out of the tarball"
+fi
+if grep -E '^(tests|scripts|node_modules|odd)/' <<<"$listing"; then
+  fail "npm pack ships a path that must stay out of the tarball"
+fi
+
+# CI must be green on this exact commit. A workflow the repository does not have
+# on its default branch yet reads as a gate that cannot pass, never as a pass.
+if ! conclusion=$(gh run list --repo "$RELEASE_REPOSITORY" --workflow ci.yml --commit "$RELEASE_COMMIT" --json conclusion --jq '[.[].conclusion] | if length==0 then "none" elif all(.=="success") then "success" else "not-green" end' 2>/dev/null); then
+  fail "cannot read the CI runs for $RELEASE_COMMIT; is ci.yml on the default branch?"
+fi
+[[ "$conclusion" == "success" ]] || fail "CI is '$conclusion' on $RELEASE_COMMIT"
+
+echo "::notice::preflight ok for $RELEASE_TAG at $RELEASE_COMMIT"

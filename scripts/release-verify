@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Verifies the published release from outside the publish job: the release
+# exists for this tag and commit, npm has the version, `latest` points at it,
+# the shipped tarball carries both entry points, and the version carries a
+# provenance attestation. Reads RELEASE_TAG, RELEASE_COMMIT, RELEASE_REPOSITORY,
+# GH_TOKEN.
+set -euo pipefail
+
+: "${RELEASE_TAG:?RELEASE_TAG is required}"
+: "${RELEASE_COMMIT:?RELEASE_COMMIT is required}"
+: "${RELEASE_REPOSITORY:?RELEASE_REPOSITORY is required}"
+
+fail() { echo "::error::$*"; exit 1; }
+
+gh release view "$RELEASE_TAG" --repo "$RELEASE_REPOSITORY" >/dev/null || fail "no GitHub release for $RELEASE_TAG"
+
+tag_commit=$(git rev-parse "$RELEASE_TAG^{commit}")
+[[ "$tag_commit" == "$RELEASE_COMMIT" ]] || fail "tag $RELEASE_TAG points at $tag_commit, expected $RELEASE_COMMIT"
+
+name=$(node -p "require('./package.json').name")
+version=$(node -p "require('./package.json').version")
+
+# The registry answers a publish before every packument replica serves it, and
+# the `latest` dist-tag can trail the version by a moment. Bounded wait, the
+# same shape as the version poll in release.yml; the publish itself already
+# finished and is never retried here.
+latest=""
+for attempt in $(seq 1 30); do
+  latest=$(npm view "$name" dist-tags.latest 2>/dev/null || true)
+  [[ "$latest" == "$version" ]] && break
+  echo "attempt ${attempt}: npm latest is '${latest}', expected ${version}; waiting 10s for propagation"
+  sleep 10
+done
+[[ "$latest" == "$version" ]] || fail "npm latest is $latest, expected $version"
+
+# What the registry actually serves, not what the build produced: the tarball is
+# the artifact a `pi install` reaches.
+tarball=$(npm view "$name@$version" dist.tarball) || fail "npm has no tarball for $name@$version"
+contents=$(curl -fsSL "$tarball" | tar -tzf -) || fail "cannot read the published tarball $tarball"
+for entry in dist/extensions/image.mjs dist/extensions/video.mjs; do
+  grep -qx "package/$entry" <<<"$contents" || fail "the published tarball does not carry $entry"
+done
+
+# Provenance: the attestation binds the tarball to this repository and workflow.
+attestation=$(npm view "$name@$version" dist.attestations.url 2>/dev/null || true)
+if [[ -z "$attestation" ]]; then
+  # The FIRST version of a package cannot be published through OIDC (npm/cli#8544):
+  # its trusted-publisher settings page does not exist until the package does, so
+  # the bootstrap version is published by hand and cannot carry provenance. Every
+  # later version must, so a missing attestation is an error then.
+  version_count=$(npm view "$name" versions --json | node -e '
+let raw = "";
+process.stdin
+  .on("data", (chunk) => (raw += chunk))
+  .on("end", () => {
+    const versions = JSON.parse(raw);
+    console.log(Array.isArray(versions) ? versions.length : 1);
+  });
+')
+  [[ "$version_count" == "1" ]] || fail "$name@$version carries no provenance attestation"
+  echo "::warning::$name@$version is the bootstrap publication and carries no provenance; every later version must"
+else
+  echo "::notice::provenance attestation: $attestation"
+fi
+
+echo "::notice::$name@$version is published and latest"

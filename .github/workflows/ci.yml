@@ -1,0 +1,59 @@
+name: CI
+
+# Typecheck, build, test and a pack check on every push to main and every PR.
+# No publication here: releases are cut only through release.yml, on a tag.
+#
+# The suite is the package's own (`npm test`, `node --test`): every test that
+# needs an outside tool (ffmpeg, ffprobe, python3 + Pillow, git) probes for it at
+# run time and skips with a stated reason, so a runner without one of them
+# reports skips, never failures.
+#
+# `engines` is ^22.19.0 || >=23.6.0, so both maintenance lines below are in range.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22.x", "24.x"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Pack check
+        run: npm run pack:check
