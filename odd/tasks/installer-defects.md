@@ -160,3 +160,60 @@ from Pi's own source at `/home/jona/dev/upstream/pi-mono`, not invented.
 
 S12. Both `SKILL.md` files state, in Pi's own spelling (`tools.<name>(args)`, `docs/codemode.md`),
      that the generation tools are codemode tools: not in the declared list, reached from a script.
+
+### L6 — the four installers: reproduced, with the cause of each
+
+Measured on this machine (Node 26.8.1, npm 11.19.0), nothing written outside `/tmp/repro`.
+
+1. **Wan / `install_root_unavailable` — REPRODUCED, our bug.**
+   `ensurePlainDir(base, target)` (`piper/store.ts:214-238`) starts its walk at `root` and never
+   creates `root` itself: the first `fs.mkdirSync(current, { mode: 0o700 })` has no parent to land in
+   and throws `ENOENT`, which becomes the fixed sentence. Reaching the same call with the root
+   already present succeeds. So ANY first install into a root that does not exist yet fails, and the
+   message names nothing. Wan only borrows that function, which is why a Wan failure says "piper".
+2. **Piper voice / `redirect_unpinned` — REPRODUCED, catalog drift (S4).**
+   `huggingface.co/rhasspy/piper-voices/resolve/...` answers `302` to **`us.aws.cdn.hf.co`**, and
+   `piper/catalog.ts:237-243` pins only the five `lfsDomains`. `wan/catalog.ts:47-70` already carries
+   the full `cdnDomains` + `lfsDomains` list. The guard is right; the list is short. The binary itself
+   (GitHub) redirects to `release-assets.githubusercontent.com`, which IS pinned — hence the bar to
+   100% and the failure on the voice that follows.
+3. **Image local runtime — NOT reproduced here, and the message hides why.**
+   The exact npm argv from `sd-binding.ts:45-47` installs into a scratch prefix in ~2s and the binding
+   then loads; the same probe against the real `~/.pi/agent/npm` also loads. The installer never keeps
+   the child's stderr or exit code (`runtime-install.ts:98-107`), so the real cause is unavailable; and
+   `chooseLocal` awaits `ensureRuntime()` with no progress seam, which is the frozen panel.
+4. **HyperFrames — REPRODUCED, the pinned version cannot install.**
+   `npm install hyperframes@0.7.17` fails building `sharp@0.34.5` from source on Node 26
+   ("Please add node-addon-api to your dependencies"), so `npx --yes hyperframes@0.7.17 doctor --json`
+   exits `1` with empty stdout and only an npm deprecation warning on stderr. The current release
+   installs and its `doctor --json` answers `{ ok: true, ... }`.
+
+### Specs for the installer causes
+
+S13. `ensurePlainDir` creates the root itself when it is missing, and a refusal names the path and the
+     errno code instead of a fixed sentence. A Wan root failure never says "piper".
+S14. `piper/catalog.ts` pins the same Hugging Face hosts `wan/catalog.ts` already pins; a hop to any
+     host outside that list is still refused.
+S15. The image runtime install keeps the child's exit code and stderr tail, and the panel paints a
+     frame as soon as the install starts.
+S16. HyperFrames installs through a version that installs on a supported Node, and a failure names the
+     exit code and the stderr tail.
+
+### Specs for the image provider
+
+S17. Provider readiness is read from a registry the SESSION has: `ctx.modelRegistry` when it answers,
+     otherwise the one the extension captured from its own `session_start`. A registry that cannot
+     answer is never collapsed into "nothing is configured", so a stored `codex` selection plus an
+     unanswerable registry is not the same thing as an unconfigured machine.
+S18. When nothing resolves, the refusal names what was asked and what each id answered — no key, no
+     token, no credential value is ever formatted in.
+
+## Tasks (installer causes, added with L6)
+
+| ID | What | Specs |
+| --- | --- | --- |
+| T11 | Image provider: readiness from the session's own registry, never "unanswerable = unconfigured". | S17, S18 |
+| T12 | `ensurePlainDir` creates the root and names the cause; Wan never says "piper". | S13 |
+| T13 | Piper pins the full Hugging Face host list; the guard stays. | S14 |
+| T14 | Image runtime install keeps exit code and stderr tail, and paints on the first frame. | S15 |
+| T15 | HyperFrames moves to a version that installs, and a failure names exit code and stderr tail. | S16 |
