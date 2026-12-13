@@ -228,7 +228,7 @@ const CANCELLED = 'The local generation was cancelled before it finished; nothin
 // (an unknown id, a model the store cannot find) are still pinned below.
 const ABORTED = 'image_generate was cancelled before it finished; nothing was saved and nothing is retried.';
 const RESERVE_REFUSED = 'image generation could not reserve space for the image (EEXIST). Nothing was sent, so no quota was used.';
-const NO_PROVIDER = 'image_generate has no image provider configured: connect one with /login or add an API key in Pi, or install a local model with /image-generation. Nothing was sent.';
+const NO_PROVIDER = 'image_generate has no image provider configured: connect one with /login or add an API key in Pi, or install a local model with /image-generation. Nothing was sent. Asked: codex: could not be asked, openai: could not be asked, google: could not be asked, openrouter: could not be asked.';
 const DEFAULT_SAVED_LINE = "The original is saved at that path and is never overwritten. It lives in Pi's generated-images directory, in this session's own folder; pass `saveDir` to save it somewhere else.";
 const CALL_DIR_SAVED_LINE = 'The original is saved at that path and is never overwritten. It lives in the directory this call named in `saveDir`.';
 

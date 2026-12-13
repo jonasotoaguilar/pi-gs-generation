@@ -114,9 +114,16 @@ function registerImageGeneration(pi: ImageHost) {
   }
   // THE TOOL: the only registration that happens before a session exists, and the only one whose
   // refusal makes the login entry pointless.
+  // THE REGISTRY THE TOOL READS READINESS FROM. Pi hands a registry to the `session_start` context,
+  // and the tool registers before any session exists, so the session's own registry is remembered
+  // here and handed over as an accessor. It is the fallback only: a call whose own context carries a
+  // registry keeps using that one. Without it, a host whose tool context answers no registry made a
+  // signed-in machine report `image_generate has no image provider configured`.
+  let sessionRegistry: unknown = null;
+  const registryForTool = () => (sessionRegistry === null ? undefined : sessionRegistry);
   let toolRegistered = false;
   try {
-    toolRegistered = libRequire("image-generation/tool.js").registerImageGenerateTool(pi) === true;
+    toolRegistered = libRequire("image-generation/tool.js").registerImageGenerateTool(pi, { registry: registryForTool }) === true;
   } catch {
     // An unloadable tool module leaves the package exactly as it was.
   }
@@ -160,7 +167,14 @@ function registerImageGeneration(pi: ImageHost) {
   // not reach into one.
   const registerProvider = pi.registerProvider;
   try {
-    pi.on(IMAGE_LOGIN_EVENT, (_event, ctx) => registerImageLoginOnce({ registerProvider }, ctx));
+    pi.on(IMAGE_LOGIN_EVENT, (_event, ctx) => {
+      // Remembered before the login check: the tool needs the registry whether or not the provider
+      // write is needed this time, and a context without one leaves the previous answer alone.
+      if (ctx !== null && typeof ctx === "object" && typeof ctx.modelRegistry === "object" && ctx.modelRegistry !== null) {
+        sessionRegistry = ctx.modelRegistry;
+      }
+      registerImageLoginOnce({ registerProvider }, ctx);
+    });
   } catch {
     // A host that refuses the hook keeps the tool on the stored account login; nothing is removed.
   }

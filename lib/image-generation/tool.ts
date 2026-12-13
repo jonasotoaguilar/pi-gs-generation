@@ -246,6 +246,43 @@ const UNKNOWN_PROVIDER = "image_generate cannot send that model: this build has 
 // Nothing can generate, which is its own sentence and not a missing login.
 const NO_PROVIDER = "image_generate has no image provider configured: connect one with /login or add an API key in Pi, or install a local model with /image-generation. Nothing was sent.";
 const MODEL_UNKNOWN = "The image provider does not know the model stored for it: choose another model with /image-generation. Nothing was saved and nothing is retried.";
+
+// The status words the picker already shows, so both halves of the feature name a state alike.
+const STATUS_WORDS = Object.freeze({
+  ready: "ready",
+  "no-key": "no key",
+  "no-login": "no login",
+  unconfigured: "not configured",
+});
+
+// `NO_PROVIDER` plus the one fact that makes it actionable: which providers were asked and what each
+// answered. A registry Pi could not read is named as exactly that instead of being reported as a
+// machine with nothing configured — the two are not the same and only one of them is the person's to
+// fix. A status word and an id are all that is ever formatted in: no key, no token, no credential.
+function noProviderMessage(externals) {
+  const list = (Array.isArray(externals) ? externals : []).filter(
+    (entry) => entry !== null && typeof entry === "object" && typeof entry.id === "string" && entry.id !== "",
+  );
+  // The appendix is for ONE case: not a single provider could be read. Then the sentence is not Pi's
+  // verdict at all — it is our silence dressed as one, and the person cannot act on it. As soon as any
+  // provider answered, its answer is the whole story and the plain sentence is the honest one.
+  if (list.length === 0 || list.every((entry) => entry.answered === false) === false) return NO_PROVIDER;
+  const asked = list.map(
+    (entry) => `${entry.id}: ${entry.answered === false ? "could not be asked" : STATUS_WORDS[entry.status] ?? entry.status}`,
+  );
+  return `${NO_PROVIDER} Asked: ${asked.join(", ")}.`;
+}
+
+// The registry readiness is read from: the one Pi hands this call, and — only when that one is absent
+// — the one the extension captured from the session it already had. The second exists because a
+// tool's own call context has been seen without a registry, and a signed-in machine then answered as
+// an unconfigured one. A host that offers neither leaves this undefined, exactly as before.
+function registryFor(settings, ctx) {
+  const own = ctx !== null && typeof ctx === "object" ? ctx.modelRegistry : undefined;
+  if (own !== undefined && own !== null) return own;
+  const fallback = settings !== null && typeof settings === "object" && typeof settings.registry === "function" ? settings.registry() : undefined;
+  return fallback === null ? undefined : fallback;
+}
 // The two local refusals. The first says the runtime itself is absent, so no local model
 // can generate in this build; the second says the model is not installed. Both say an image was NOT
 // produced, and neither echoes the value it refused.
@@ -964,14 +1001,14 @@ function selectProvider({ settings, ctx, env, localBinding }): SelectedRoute | T
   if (sources.project === "" && sources.global === "" && typeof store.selectedProvider === "function") {
     sources = { project: "", global: store.selectedProvider(block) };
   }
-  const registry = ctx !== null && typeof ctx === "object" ? ctx.modelRegistry : undefined;
+  const registry = registryFor(settings, ctx);
   const resolved = selection.resolveSelection({
     storedProject: sources.project,
     storedGlobal: sources.global,
     externals: selection.externalReadiness(registry),
     locals: localCandidates({ binding: localBinding, env, modelsRoot: settings.modelsRoot }),
   });
-  if (resolved.provider === "") return { ok: false, message: NO_PROVIDER };
+  if (resolved.provider === "") return { ok: false, message: noProviderMessage(selection.externalReadiness(registry)) };
   return {
     ok: true,
     changed: resolved.changed === true,
@@ -1430,7 +1467,7 @@ async function performProvider(input) {
   if (roster === null || typeof roster.readiness !== "function" || typeof roster.generate !== "function") {
     throw new ImageFailure("provider-unavailable", "");
   }
-  const registry = ctx !== null && typeof ctx === "object" ? ctx.modelRegistry : undefined;
+  const registry = registryFor(settings, ctx);
   const readiness = roster.readiness(picked.route.provider, registry);
   if (readiness === null) throw new ImageFailure("not-ready", UNKNOWN_PROVIDER);
   if (readiness.ready !== true) throw new ImageFailure("not-ready", readiness.message);
