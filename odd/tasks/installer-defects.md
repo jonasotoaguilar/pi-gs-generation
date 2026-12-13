@@ -43,3 +43,25 @@ S3. The install and progress panels share one visual language with the other pan
 S4. The host pinning guard stays: an asset from a host the catalog does not pin is refused, and the catalog is updated when upstream moves.
 
 S5. The suite covers each installer's failure paths with the real error surfaced, and the panels' first-frame rendering.
+
+## Tool exposure — the generation tools must be codemode-only (owner's request)
+
+The owner's words, translated: "the image and video generation tools should be with codemode, only there, not direct — I don't know if that is how it is. Because they are tools discovered after reading the skills."
+
+Today `extensions/image.ts` registers `image_generate` and `extensions/video.ts` registers `video_assets` and `video_compose` with `pi.registerTool`, which defaults to `direct`: they are declared to the model on every turn, before any skill has been read.
+
+Pi already has the seam for what he wants, and it is one field (`docs/extensions.md`, "Tool Exposure"):
+
+- `codemode` — callable whenever registered and listed in the `codemode` prompt section; NOT declared to the model unless activated explicitly.
+- `deferred` — like `codemode`, but the section lists only the namespace, and `tool_search` can find and activate it.
+- `namespace: { name, aliases, description, instructions }` — groups related tools into one line, as MCP servers do.
+
+So the change is `exposure: "codemode"` plus one namespace for the generation surface (the image and video tools together, if their parameters and guides read well that way), and the tools stay reachable as `tools.image_generate(...)` in a script while leaving the direct tool list.
+
+### Specs for this part
+
+S6. The image and video generation tools are not declared as direct tools. They are registered with an exposure that only makes them callable from a codemode script, and the codemode section names them (or their namespace) so a script can find them.
+
+S7. The tools stay fully usable through codemode: the same parameters, the same result shape, and the skill triggers still point the model at the skill before it reaches for a tool.
+
+S8. Whatever the exposure choice, a test fixes it: the tool list Pi declares to the model does not contain them, and `pi.getAllTools()` still reports them with the chosen exposure.
