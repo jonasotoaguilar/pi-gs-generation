@@ -2252,10 +2252,12 @@ describe('enter on HyperFrames installs it behind a confirmation (S22)', () => {
     component.handleInput(ENTER);
     await waitFor(() => host.notices.length === 1, 'the failure');
 
-    assert.equal(host.notices[0].text, MESSAGES.install_failed('HyperFrames'));
+    // S16: the refusal names the exit code the child answered, so the sentence is the detailed one.
+    const failed = MESSAGES.install_failed_detail('HyperFrames', 1, '');
+    assert.equal(host.notices[0].text, failed);
     assert.equal(host.notices[0].level, 'error');
     assert.equal(runs.length, 1, 'the command ran once and is not retried');
-    assert.ok(frameLines(component, 200).includes(MESSAGES.install_failed('HyperFrames')),
+    assert.ok(frameLines(component, 200).includes(failed),
       'the same sentence is under the list, so it cannot look like nothing happened');
 
     closePanel(component);
@@ -2347,4 +2349,23 @@ describe('the pool rows and the GPU line (S9)', () => {
     closePanel(second.component);
     await second.pending;
   });
+});
+
+// S16/S1 — a failed installer must name its own cause. The fixed sentence is what a person saw for a
+// package that cannot be installed at all on their Node: nothing to act on.
+test('a failed install names the exit code and the tail of its own output', () => {
+  const { MESSAGES } = require('../../lib/video-generation/command.ts');
+  const withDetail = MESSAGES.install_failed_detail('HyperFrames', 1, 'npm error code 1\nsharp: Please add node-addon-api');
+  assert.match(withDetail, /^HyperFrames could not be installed \(exit 1\)/, 'the exit code is named');
+  assert.match(withDetail, /nothing was installed/, 'and the promise stays');
+  assert.match(withDetail, /sharp: Please add node-addon-api/, 'and the child\'s own words are carried');
+
+
+  const silent = MESSAGES.install_failed_detail('HyperFrames', null, '   ');
+  assert.equal(silent, 'HyperFrames could not be installed; nothing was installed.', 'no status and no output keeps the plain sentence');
+  assert.doesNotMatch(silent, /exit/, 'and never invents an exit code');
+
+  const long = MESSAGES.install_failed_detail('HyperFrames', 2, 'x'.repeat(2000));
+  assert.ok(long.length < 700, 'a verbose child cannot flood the answer');
+  assert.match(long, /\(exit 2\)/);
 });

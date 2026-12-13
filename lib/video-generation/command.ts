@@ -242,6 +242,18 @@ function hyperframesConfirmationLines() {
 // into any of these, and the two refusals name what they are about. No sentence repeats a state
 // a row already shows (`no key`, `not installed`, `ready`) and none describes an action the person
 // can see; a refusal names the cause or the next action instead.
+// How much of a child's own output a refusal carries: enough for the cause, short enough to read.
+const CHILD_TAIL_CHARS = 400;
+
+// The one line of a failed installer's own output: the cause as the child stated it. Read from stderr
+// first, then stdout, because a package that dies while installing usually writes there; flattened so
+// a multi-line report cannot break the sentence it rides in. Nothing else is ever appended.
+function childTail(outcome) {
+  if (!isPlainObject(outcome)) return '';
+  const raw = typeof outcome.stderr === 'string' && outcome.stderr.trim() !== '' ? outcome.stderr : typeof outcome.stdout === 'string' ? outcome.stdout : '';
+  return raw.replace(/\s+/g, ' ').trim();
+}
+
 const MESSAGES = Object.freeze({
   picker_failed: 'video-generation could not show its picker; nothing was changed.',
   not_ready: (label, state) => {
@@ -256,6 +268,20 @@ const MESSAGES = Object.freeze({
   // A host with no picker has no row to show the install on, so this notice is its only carrier.
   installed: (label) => `${label} is installed.`,
   install_failed: (label) => `${label} could not be installed; nothing was installed.`,
+  // S1/S16 — the same refusal WITH what the installer said. The fixed sentence above is what a
+  // person saw for a package that cannot even be installed on this Node: nothing to act on. The exit
+  // code and a bounded, ANSI-free tail of the child's own stderr are the cause, and neither is a
+  // credential or a path this package chose.
+  install_failed_detail: (label, exitCode, detail) => {
+    const code = Number.isInteger(exitCode) ? `${label} could not be installed (exit ${exitCode})` : `${label} could not be installed`;
+    const flat = typeof detail === 'string' ? detail.replace(/\s+/g, ' ').trim() : '';
+    // Bounded HERE, where the text is rendered: a package that dumps a thousand lines of build log
+    // must not turn a refusal into a wall.
+    const tail = flat.length <= CHILD_TAIL_CHARS ? flat : `…${flat.slice(-CHILD_TAIL_CHARS)}`;
+    return tail === ''
+      ? `${code}; nothing was installed.`
+      : `${code}; nothing was installed. Its own words: ${tail}`;
+  },
   cancelled: 'Installation cancelled; nothing was installed.',
   no_pinned: (label) => `No pinned download exists for ${label}, so nothing was installed.`,
   global_saved: (key, label) => `Saved ${key} = ${label} as the global default.`,
@@ -1399,7 +1425,7 @@ function createInstaller({ installRoot, catalog, fetchImpl, platform, resolveEng
       throw new WorkspaceError('install_cancelled', MESSAGES.cancelled);
     }
     if (!isPlainObject(outcome) || outcome.status !== 0 || (outcome.error !== null && outcome.error !== undefined)) {
-      throw new WorkspaceError('hyperframes_install_failed', MESSAGES.install_failed('HyperFrames'));
+      throw new WorkspaceError('hyperframes_install_failed', MESSAGES.install_failed_detail('HyperFrames', isPlainObject(outcome) ? outcome.status : null, childTail(outcome)));
     }
     return { mode: 'engine' };
   }
