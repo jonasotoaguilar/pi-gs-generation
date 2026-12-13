@@ -217,3 +217,32 @@ S18. When nothing resolves, the refusal names what was asked and what each id an
 | T13 | Piper pins the full Hugging Face host list; the guard stays. | S14 |
 | T14 | Image runtime install keeps exit code and stderr tail, and paints on the first frame. | S15 |
 | T15 | HyperFrames moves to a version that installs, and a failure names exit code and stderr tail. | S16 |
+
+### L7 — state after the fixes (evidence, not a claim)
+
+Done and committed on `feat/codemode-generation-tools` (suite 1486/1486, typecheck clean, every
+commit below verified green before it landed):
+
+| Commit | What | Specs |
+| --- | --- | --- |
+| `63a4439` | codemode-only exposure, the skill gate, both skills naming the call form | S6-S12 |
+| `07dad06` | the install root is created; messages name path and errno; Wan never says "piper"; piper pins the full Hub host list | S13, S14 |
+| `7344c96` | image readiness from the session registry; silence is not a verdict | S17, S18 |
+| `33bbdeb` | a failed install names its exit code | S16 (diagnostic half) |
+| `35fde38` | the runtime install paints first and names its cause (exit code, errno, timeout) | S15 |
+| `bc481dc` | the install overlay runs inside the package's frame, with roles and a legend | S3 |
+
+Still open, and why:
+
+1. **The HyperFrames version is a decision, not a patch.** The pinned `0.7.17` cannot install on
+   Node 26: its `sharp@0.34.5` builds from source and fails, so `npx` exits 1 with empty stdout.
+   `0.10.42` installs and its `doctor --json` answers `ok: true`, but it DEPRECATES `validate` and
+   `inspect` — two of the verbs the render path runs and parses — so moving the pin is a port of the
+   compose engine, not a one-line bump. Until it moves, the install fails with the exit code named.
+2. **The overlay's colour roles are delegated, not separately asserted.** The frame, the legend and
+   the border rows are pinned by `assertFramed`; the bar's accent/dim split is drawn through the same
+   `lib/shared/tui-paint.ts` every other panel uses, and no test renders it with a theme that would
+   prove the roles. That is the one gap left in S3.
+3. **The piper/pipeline defect was never reproduced.** The exact npm argv succeeds in a scratch
+   prefix and the binding loads, also in the real `~/.pi/agent/npm`. What was fixed is that the
+   failure now names its cause; the original npm failure's cause is unknown and no longer hidden.
