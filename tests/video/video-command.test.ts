@@ -518,7 +518,8 @@ describe('enter on an option row', () => {
     // A host with the overlay seam shows the run in a progress overlay over the picker, and the
     // overlay is closed when the install ends; the status key is released too.
     assert.equal(host.mounts.length, 2, 'the progress overlay mounts over the picker');
-    assert.deepEqual(host.mounts[1].component.render(80), ['Downloading Piper', 'esc cancel']);
+    assertFramed(host.mounts[1].component.render(80), 'the first frame');
+    assert.deepEqual(contentRows(host.mounts[1].component.render(80)), ['Downloading Piper']);
     assert.deepEqual(host.statuses.at(-1), { key: 'video-generation', text: undefined });
 
     closePanel(component);
@@ -1115,10 +1116,11 @@ describe('the engine install', () => {
 
     // The engine install has no byte total: its overlay is the phase and the command, never a bar.
     assert.equal(host.mounts.length, 2, 'the progress overlay mounts over the picker');
-    assert.deepEqual(host.mounts[1].component.render(80), [
+    const overlayRows = host.mounts[1].component.render(80);
+    assertFramed(overlayRows, 'the install overlay');
+    assert.deepEqual(contentRows(overlayRows), [
       'Installing the piper engine',
       'uv tool install --index-url https://pypi.org/simple piper-tts',
-      'esc cancel',
     ]);
 
     closePanel(component);
@@ -1219,11 +1221,12 @@ describe('the install progress overlay', () => {
 
     assert.deepEqual(host.notices, [], 'S26: the row says it is installed');
     assert.equal(host.mounts.length, 2);
-    assert.deepEqual(host.mounts[1].component.render(80), [
+    const overlayRows = host.mounts[1].component.render(80);
+    assertFramed(overlayRows, 'the install overlay');
+    assert.deepEqual(contentRows(overlayRows), [
       'Downloading Piper · archive.tar.gz',
       '██████████░░░░░░░░░░ 50%',
       '5 B of 10 B',
-      'esc cancel',
     ]);
 
     closePanel(component);
@@ -2211,7 +2214,8 @@ describe('enter on HyperFrames installs it behind a confirmation (S22)', () => {
     assert.deepEqual(asked, ['hyperframes'], 'only the row that was installed is probed again');
     assert.deepEqual(host.notices, [], 'S26: the row says it is installed');
     assert.equal(host.mounts.length, 2, 'the progress overlay mounts over the picker');
-    assert.deepEqual(host.mounts[1].component.render(80), ['Installing HyperFrames', HYPERFRAMES_COMMAND, 'esc cancel']);
+    assertFramed(host.mounts[1].component.render(80), 'the engine install');
+    assert.deepEqual(contentRows(host.mounts[1].component.render(80)), ['Installing HyperFrames', HYPERFRAMES_COMMAND]);
     assert.deepEqual(host.writes, [], 'an install is not a default');
 
     closePanel(component);
@@ -2353,6 +2357,30 @@ describe('the pool rows and the GPU line (S9)', () => {
 
 // S16/S1 — a failed installer must name its own cause. The fixed sentence is what a person saw for a
 // package that cannot be installed at all on their Node: nothing to act on.
+
+// S3 — the install overlay is a framed PANEL now: the same border glyphs, colour roles and key legend
+// as the pickers. The cases below assert the CONTENT rows (what an install reports), so the frame is
+// stripped here and pinned once, in its own case.
+const SGR = /\x1b\[[0-9;]*m/g;
+function plainRows(rows) {
+  return rows.map((row) => String(row).replace(SGR, ''));
+}
+function contentRows(rows) {
+  return plainRows(rows)
+    .filter((row) => row.startsWith('│'))
+    .map((row) => row.slice(2, row.length - 1).trimEnd())
+    .filter((row) => !/^esc cancel$/.test(row));
+}
+function assertFramed(rows, where) {
+  const lines = plainRows(rows);
+  assert.ok(lines[0].startsWith('╭─'), `${where}: the frame opens with a corner`);
+  assert.ok(lines[lines.length - 1].startsWith('╰') && lines[lines.length - 1].endsWith('╯'), `${where}: and closes with a rule`);
+  for (const line of lines.slice(1, -1)) {
+    assert.ok(line.startsWith('│') && line.endsWith('│'), `${where}: every body row is inside the border`);
+  }
+  assert.ok(lines.some((line) => /esc/.test(line) && /cancel/.test(line)), `${where}: with the key legend inside the frame`);
+}
+
 test('a failed install names the exit code and the tail of its own output', () => {
   const { MESSAGES } = require('../../lib/video-generation/command.ts');
   const withDetail = MESSAGES.install_failed_detail('HyperFrames', 1, 'npm error code 1\nsharp: Please add node-addon-api');

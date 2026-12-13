@@ -735,6 +735,48 @@ function progressStatus(view) {
   return isNonblankString(state.item) ? `${who} · ${state.item}` : who;
 }
 
+// S3 — the install overlay is a PANEL, not a column of bare rows: the same border glyphs, the same
+// colour roles and the same key legend row as the pickers of this package. The facts are still the
+// ones `progressLines` states, so nothing about what an install reports changes; the frame is drawn
+// around them, and the legend replaces the loose `esc cancel` line the row list ended with.
+function framedProgressRows(view, theme, width) {
+  const state = isPlainObject(view) ? view : {};
+  const border = (text) => palette.paint(theme, 'border', text);
+  const box = Math.max(16, Number.isInteger(width) && width > 0 ? width : 60);
+  const inner = Math.max(1, box - 4);
+  const heading = isNonblankString(state.phase) ? state.phase : 'Installing';
+  const shown = fitPlain(heading, Math.max(1, inner - 8));
+  const headFill = Math.max(0, inner - plainLength(shown) - 7);
+  const rows = [
+    `${border('╭─')} ${palette.title(theme, shown)} ${border('─'.repeat(headFill))} ${palette.key(theme, 'esc')} ${border('─╮')}`,
+  ];
+
+  // The body is the same row list, painted per role, with the bar split so its filled cells carry the
+  // accent and its empty cells the dim role the other bars of this package use.
+  for (const row of progressLines(state)) {
+    if (row === PROGRESS_CANCEL) continue;
+    const plainRow = padPlain(fitPlain(row, inner), inner);
+    if (row.includes(BAR_EMPTY) || row.includes(BAR_FILLED)) {
+      const filled = row.slice(0, row.length - row.replace(new RegExp(`[${BAR_FILLED}]`, 'g'), '').length);
+      const rest = row.slice(filled.length);
+      const painted = `${palette.paint(theme, 'accent', filled)}${palette.paint(theme, 'dim', rest)}`;
+      rows.push(`${border('│')} ${painted}${' '.repeat(Math.max(0, inner - plainLength(row)))} ${border('│')}`);
+      continue;
+    }
+    const role = state.command !== undefined && row === state.command ? 'muted' : 'value';
+    rows.push(`${border('│')} ${palette.paint(theme, role, plainRow)} ${border('│')}`);
+  }
+
+  // The legend entry carries the same shape every other panel's legend does, so the palette decides
+  // its role and its compaction exactly as it does elsewhere.
+  const entries = Object.freeze([Object.freeze({ key: 'esc', text: 'esc cancel', short: 'esc cancel', priority: 80 })]);
+  const paintedLegend = palette.legendRow(theme, entries, inner, plainLength);
+  const plainLegend = palette.legendRow(null, entries, inner, plainLength);
+  rows.push(`${border('│')} ${paintedLegend}${' '.repeat(Math.max(0, inner - plainLength(plainLegend)))} ${border('│')}`);
+  rows.push(border(`╰${'─'.repeat(Math.max(0, box - 2))}╯`));
+  return rows;
+}
+
 // The overlay while an install runs. A host with `ui.custom` gets a component that paints the lines
 // above and answers escape with the caller's cancel; a host without it gets the same facts through
 // `setStatus`. Closing is idempotent, so every path can close it exactly once.
@@ -777,12 +819,12 @@ function createInstallProgress(session, initial) {
 
   if (!overlay) {
     try {
-      session.ui.custom((hostTui, _theme, _keybindings, done) => {
+      session.ui.custom((hostTui, hostTheme, _keybindings, done) => {
         tui = hostTui;
         finish = done;
         return {
           render(width) {
-            const rows = progressLines(state);
+            const rows = framedProgressRows(state, hostTheme, width);
             if (!Number.isInteger(width) || width <= 0) return rows;
             return rows.map((row) => (row.length > width ? row.slice(0, width) : row));
           },
