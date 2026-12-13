@@ -809,6 +809,11 @@ function createVideoComposeTool(options) {
     label: TOOL_LABEL,
     description: DESCRIPTION,
     parameters: PARAMETERS,
+    // CODEMODE ONLY: discovered by reading the `video-generation` skill, reached from a codemode
+    // script, never declared on every turn before that skill was read (`docs/extensions.md`,
+    // "Tool Exposure"). The exposure decides who may call it; the parameters and the result are the
+    // ones this descriptor keeps.
+    exposure: 'codemode',
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       return executeVideoCompose({ deps, params, ctx });
     },

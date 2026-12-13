@@ -44,6 +44,21 @@ S4. The host pinning guard stays: an asset from a host the catalog does not pin 
 
 S5. The suite covers each installer's failure paths with the real error surfaced, and the panels' first-frame rendering.
 
+## Tasks
+
+| ID | What | Specs | Route |
+| --- | --- | --- | --- |
+| T1 | Reproduce the four installs with the exact commands the panels run, in isolated roots (`PI_CODING_AGENT_DIR` + scratch npm prefix), capturing stdout/stderr per surface. Evidence into the Log. | S1 | parent, inline |
+| T2 | Image local runtime install: surface the real npm error, and paint the bar on the first frame. | S1, S2 | inline |
+| T3 | Piper/wan install root: report the resolved root and the real `mkdir`/`lstat` error instead of the fixed sentence. | S1 | inline |
+| T4 | Redirect guard vs catalog drift: compare the real served host with the pinned one per platform; keep the guard, fix the catalog if upstream moved. | S4, S1 | inline |
+| T5 | HyperFrames install: surface why `doctor --json` failed (exit code, stderr, timeout) instead of the fixed sentence. | S1 | inline |
+| T6 | Install and progress panels: same borders, colour roles and key legend as the package's other panels; bar appears within the first frame. | S2, S3 | inline |
+| T7 | Suite: each installer's failure path with the real error surfaced, and the panels' first-frame rendering. | S5 | inline |
+| T8 | Generation tools exposed as `codemode` (no direct declaration) with a test that pins the declared list and `getAllTools()`. | S6, S7, S8 | inline |
+| T9 | Skill gate: each generation tool is blocked until its own SKILL.md was read with `read`; the refusal names the file and writes nothing. | S9, S10, S11 | inline |
+| T10 | Work-unit commits on a feature branch; last slice closes the feature. | — | parent |
+
 ## Tool exposure — the generation tools must be codemode-only (owner's request)
 
 The owner's words, translated: "the image and video generation tools should be with codemode, only there, not direct — I don't know if that is how it is. Because they are tools discovered after reading the skills."
@@ -65,3 +80,83 @@ S6. The image and video generation tools are not declared as direct tools. They 
 S7. The tools stay fully usable through codemode: the same parameters, the same result shape, and the skill triggers still point the model at the skill before it reaches for a tool.
 
 S8. Whatever the exposure choice, a test fixes it: the tool list Pi declares to the model does not contain them, and `pi.getAllTools()` still reports them with the chosen exposure.
+
+## Log
+
+### L1 — the handoff request, verbatim
+
+```
+Session message from 01a2674b-e9c7-7564-99f1-4b7b913ee748 (correlation 9d271eae97e89cf3b116c00f5eed4621): Handoff from the session that created this repo (it is closing).
+
+Read `odd/tasks/installer-defects.md` in full first; it holds the whole task, in two parts.
+
+Part 1 — the installers the owner hit in the real Pi. All six installer modules are byte-identical to the monolith at /home/jona/dev/projects/odd-worktree, so these are NOT port bugs; reproduce and diagnose them:
+- image local model install: no progress bar at all, then "The local image runtime could not be installed, so no model was downloaded: run npm install --prefix /home/jona/.pi/agent/npm stable-diffusion-cpp-node-api@0.15.0 --ignore-scripts and try again."
+- video Wan install: "The piper install directory could not be created or used."
+- video Piper: the bar reached 100% (26.46 MB), then "The piper source redirected to a host the catalog does not pin; nothing was downloaded."
+- video HyperFrames: npx --yes hyperframes@0.7.17 doctor --json, then "HyperFrames could not be installed; nothing was installed."
+- the install and progress panels do not share the visual language of the package's other panels (borders, colour roles, key legend); the owner wants the TUI done properly.
+
+Part 2 — the generation tools must be codemode-only. The owner wants image_generate, video_assets and video_compose reachable from a codemode script instead of declared as direct tools, because they are tools the model should discover after reading the skills. Pi already has the seam (docs/extensions.md, Tool Exposure): exposure "codemode" plus an optional namespace, with deferred + tool_search as the findable variant. Specs S6-S8 are in the document.
+
+Repo state: main at e00d091, clean, suite green 1466/1466, CI green on Node 22 and 24. pi-gs-generation 0.1.0 is already on npm; the repo has no tag yet, so a later v0.1.1 would be the first release through the OIDC workflow. Do not publish unless the owner asks.
+```
+
+### L2 — the owner adds the skill gate (verbatim)
+
+```
+otro puntos es que las tools solo se pueden usar si leyo antes su respectiva skill, con tool read. Sino la leyo e intenta usarla se bloquea la tool hasta que la lea
+```
+
+Reading: each generation tool verifies, before doing any work, that ITS skill was read in this
+session with the `read` tool (`skills/image-generation/SKILL.md` for `image_generate`,
+`skills/video-generation/SKILL.md` for `video_assets` and `video_compose`). If it was not, the
+tool does no work and answers with the instruction to read it; the gate opens the moment the
+skill is read, with no other step.
+
+### L3 — the owner restates the gate scope (verbatim)
+
+Pending. L2 is the current wording.
+
+### Specs for the skill gate
+
+S9. A generation tool does no work until its own skill was read in this session with the `read`
+    tool: `skills/image-generation/SKILL.md` for `image_generate`, `skills/video-generation/SKILL.md`
+    for `video_assets` and `video_compose`. The skill triggers still point the model at the skill
+    first.
+
+S10. A call that arrives before the skill was read is refused, not silently allowed: it changes
+    nothing on disk, moves no counter, and the answer names the skill file and says the tool is
+    blocked until it is read. Reading the skill opens the gate for the rest of the session, with no
+    other step.
+
+S11. A test fixes both halves: the refusal before the read (and that it wrote nothing), and the same
+    call succeeding after the skill was read.
+
+### L4 — the owner reports image generation failing while logged in (verbatim)
+
+```
+y la generacion de imagen esta fallando, al menos con codex y si estoy logeado
+"image_generate has no image provider configured: connect one with /login or add an API key in Pi, or install a local model with /image-generation. Nothing was sent."
+otro fallo, recuerda el ejemplo que nos basamos, lo teniamos en upstream
+```
+
+Evidence from the owner's screenshots (Gentle Shell, real Pi): the `/image-generation` picker shows
+`provider: codex · global`, `model: gpt-6.1-terra · global`, and the row
+`Codex (ChatGPT subscription) · ready · current: gpt-6.1-terra` — so the picker believes the
+subscription route is READY — while `image_generate` answers that no image provider is configured.
+The two halves of the same feature disagree. Upstream is what the port was based on, so the
+deviation is looked for there first.
+
+### L5 — the owner requires the skills to say the tools are codemode (verbatim)
+
+```
+y las skills deben mencionarlas, que estan en codemode, ahi nose como es el formato si es codemode.imagegeneration o algo asi, ahi revisa, pi igual esta en upstrewam, su repo oficial si necesitas
+```
+
+Reading: both `SKILL.md` files must state, in the exact spelling Pi accepts, that the generation tools
+are reached from a codemode script — not from memory, not as a direct tool. The spelling is taken
+from Pi's own source at `/home/jona/dev/upstream/pi-mono`, not invented.
+
+S12. Both `SKILL.md` files state, in Pi's own spelling (`tools.<name>(args)`, `docs/codemode.md`),
+     that the generation tools are codemode tools: not in the declared list, reached from a script.

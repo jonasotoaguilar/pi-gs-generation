@@ -140,6 +140,17 @@ function registerImageGeneration(pi: ImageHost) {
   } catch {
     // An unloadable trigger module costs the reminder, never the tool or the command.
   }
+  // THE SKILL GATE (S9): a call to `image_generate` that arrives before this session read
+  // `skills/image-generation/SKILL.md` is refused at `tool_call`, before the tool runs. It rides the
+  // tool's own registration — a host that refused the tool has nothing to gate — and, like every
+  // other piece here, a gate that cannot load costs the refusal and never the tool.
+  if (toolRegistered) {
+    try {
+      libRequire("skill-gate/register.js").registerSkillGate(pi, { skill: "image-generation", tools: ["image_generate"] });
+    } catch {
+      // An unloadable gate module leaves the tool serving as it did before.
+    }
+  }
   // A refused tool never attaches the login event: an entry nothing can use is exactly the
   // half-state to avoid. A host without the lifecycle or the provider API keeps the tool, which then
   // serves from the account login Pi already stores.

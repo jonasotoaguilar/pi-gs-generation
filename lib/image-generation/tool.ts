@@ -1768,6 +1768,12 @@ function createImageGenerateTool(options) {
     label: TOOL_LABEL,
     description: DESCRIPTION,
     parameters: parametersFor(),
+    // CODEMODE ONLY: the model discovers this tool by reading the `image-generation` skill, so it is
+    // reached from a codemode script (`tools.image_generate(...)`) and never declared on every turn
+    // before that skill was read. Pi lists it in the `codemode` prompt section and does not declare
+    // it to the model (`docs/extensions.md`, "Tool Exposure"). The parameters and the result are the
+    // ones this descriptor keeps: the exposure changes who may call it, not what it does.
+    exposure: 'codemode',
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
       return executeImageGeneration({ settings, io, env, deadlineMs, params, signal, ctx, localBinding });
     },

@@ -11,6 +11,8 @@ metadata:
 
 Use for a video production: a short, explainer, narrated or silent stock or generated cut. Not a still image (`image-generation`); `probe` reads a file.
 
+`video_assets` and `video_compose` are CODEMODE tools: they are not in your declared tool list and cannot be called directly. Every call is a codemode script that awaits `tools.video_assets({ operation, ... })` and `tools.video_compose({ operation, slug, ... })` — each method takes one object with the tool's arguments, and the result is what the call resolves to. Calling either before this skill was read is refused by the tool itself.
+
 ## Hard Rules
 
 - `video_assets` `preflight` first, for the sections this piece uses, before any other step.

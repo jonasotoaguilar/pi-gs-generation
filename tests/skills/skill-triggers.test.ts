@@ -159,8 +159,11 @@ test('state resets per session: a new session reminds the same skill again', asy
   const [skills] = handlers('before_agent_start');
   const starts = handlers('session_start');
   const shutdowns = handlers('session_shutdown');
-  assert.equal(starts.length, 1, 'the image entry registers one session_start handler');
-  assert.equal(shutdowns.length, 1, 'and one session_shutdown handler');
+  // Two boundaries are attached by this entry: the reminders machine, which owns the state driven
+  // below and registers FIRST, and the skill gate's own session drop. The count is pinned so a later
+  // change cannot reorder them under this test's feet.
+  assert.equal(starts.length, 2, 'the reminders machine and the gate each take the session boundary');
+  assert.equal(shutdowns.length, 2, 'and each takes the shutdown');
 
   const first = await skills(agentStart(IMAGE_PROMPT, [IMAGE_SKILL]), {});
   assert.equal(first && typeof first === 'object', true, 'session one is reminded');
