@@ -1,0 +1,49 @@
+{
+  "name": "pi-gs-generation",
+  "version": "0.1.0",
+  "description": "Pi package for image and video generation: the /image-generation picker and the image_generate tool that uses the ChatGPT subscription login Pi already stores, and the /video-generation picker with the video_assets and video_compose tools that compose stills, stock pixels, narration and music with ffmpeg — plus the two skills that make the model reach for them. Needs Pi, plus that login for images and ffmpeg and ffprobe for video: no companion app, no extra service.",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-coding-agent",
+    "image-generation",
+    "video-generation"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jonasotoaguilar/pi-gs-generation.git"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=23.6.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-tui": "*"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./dist/extensions/*.mjs",
+      "./dist/extensions/*.js"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
+  "scripts": {
+    "test": "node --test --test-reporter=spec $(find tests \\( -name '*.test.js' -o -name '*.test.ts' -o -name '*.test.mts' \\))",
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node scripts/build-package.mjs",
+    "prepack": "node scripts/build-package.mjs",
+    "pack:check": "npm pack --dry-run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^5.9.3"
+  }
+}
