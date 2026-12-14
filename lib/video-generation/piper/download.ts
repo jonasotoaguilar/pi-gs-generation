@@ -173,7 +173,13 @@ function requestOf(start) {
 // next request is made: an excess hop, a repeated destination and a destination outside the row's
 // exact hostnames all end the download with nothing fetched.
 async function acceptedResponse(settings, fetchImpl, start) {
+  // The SOURCE host is pinned by definition: it is the row's own URL, and `checkedSource` already
+  // refused anything else before a request existed. A hop back to it is normal — the Hub answers a
+  // small file with `307` to its own canonical path — and refusing it made every voice install die on
+  // its config file after the model had already downloaded.
   const pinned = pinnedHostsOf(settings.redirectHosts);
+  const sourceHost = settings.url && typeof settings.url.hostname === 'string' ? settings.url.hostname.toLowerCase() : '';
+  if (sourceHost !== '' && pinned.includes(sourceHost) === false) pinned.push(sourceHost);
   const visited = new Set([settings.url.href]);
   let current = settings.url;
   let redirects = 0;

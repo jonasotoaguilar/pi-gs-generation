@@ -138,15 +138,6 @@ function registerImageGeneration(pi: ImageHost) {
       // The card is cosmetic.
     }
   }
-  // THE SKILL REMINDERS (S4): the `image-generation` manifest's `prompt` phrases, delivered at
-  // `before_agent_start` while this session has not read the skill. It is its own registration beside
-  // the card and the login: no switch, no store and no shell decides whether it runs, and a host that
-  // refuses a hook loses the reminder and nothing else.
-  try {
-    libRequire("skill-triggers/register.js").registerSkillTriggers(pi, { skill: "image-generation" });
-  } catch {
-    // An unloadable trigger module costs the reminder, never the tool or the command.
-  }
   // THE SKILL GATE (S9): a call to `image_generate` that arrives before this session read
   // `skills/image-generation/SKILL.md` is refused at `tool_call`, before the tool runs. It rides the
   // tool's own registration — a host that refused the tool has nothing to gate — and, like every

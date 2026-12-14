@@ -172,7 +172,7 @@ function doctorRun(calls) {
     calls.push({ bin, argv, options });
     if (bin === 'node') return { status: 0, stdout: 'v22.11.0\n', stderr: '', error: null };
     if (bin === 'ffmpeg') return { status: 0, stdout: 'ffmpeg version 6.1.1-static\n', stderr: '', error: null };
-    return { status: 0, stdout: '{"version":"0.7.17","ok":true}\n', stderr: '', error: null };
+    return { status: 0, stdout: '{"version":"0.10.42","ok":true}\n', stderr: '', error: null };
   };
   return run;
 }
@@ -184,7 +184,7 @@ describe('the offline probe', () => {
     assert.equal(await offline.probe('hyperframes', { offline: true }), 'ready');
     assert.deepEqual(
       offlineCalls.find((call) => call.bin === 'npx').argv,
-      ['--no-install', '--yes', 'hyperframes@0.7.17', 'doctor', '--json'],
+      ['--no-install', '--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
       '--no-install sits immediately after npx, so the panel cannot download the package',
     );
 
@@ -193,7 +193,7 @@ describe('the offline probe', () => {
     assert.equal(await plain.probe('hyperframes'), 'ready');
     assert.deepEqual(
       plainCalls.find((call) => call.bin === 'npx').argv,
-      ['--yes', 'hyperframes@0.7.17', 'doctor', '--json'],
+      ['--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
       'the shared path the tools use is unchanged, byte for byte',
     );
   });
@@ -231,7 +231,7 @@ describe('the offline probe', () => {
     const calls = [];
     const { probe } = createReadiness({ registry: registryWith([]), installRoot: '/x', run: doctorRun(calls) });
     assert.equal(await probe('hyperframes', null), 'ready');
-    assert.deepEqual(calls.find((call) => call.bin === 'npx').argv, ['--yes', 'hyperframes@0.7.17', 'doctor', '--json']);
+    assert.deepEqual(calls.find((call) => call.bin === 'npx').argv, ['--yes', 'hyperframes@0.10.42', 'doctor', '--json']);
   });
 });
 

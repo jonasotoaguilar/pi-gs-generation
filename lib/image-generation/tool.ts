@@ -273,6 +273,16 @@ function noProviderMessage(externals) {
   return `${NO_PROVIDER} Asked: ${asked.join(", ")}.`;
 }
 
+// The context a provider call runs on, with the registry this call RESOLVED in place. The readiness
+// read was already given that registry, but the auth and generation path reads `ctx.modelRegistry` for
+// itself, so without this the two halves disagree: a machine whose login Pi stores was told to connect
+// a provider, because the inner read still saw a context with no registry.
+function contextWith(settings, ctx, registry) {
+  if (registry === undefined || registry === null) return ctx;
+  const base = ctx !== null && typeof ctx === "object" ? ctx : {};
+  return { ...base, modelRegistry: registry };
+}
+
 // The registry readiness is read from: the one Pi hands this call, and — only when that one is absent
 // — the one the extension captured from the session it already had. The second exists because a
 // tool's own call context has been seen without a registry, and a signed-in machine then answered as
@@ -1414,7 +1424,12 @@ async function perform(input) {
   if (input.picked.route.kind === "provider") return performProvider(input);
   if (input.picked.route.kind === "local") return performLocal(input);
   const { settings, io, env, deadline, ctx, picked, state } = input;
-  const credentials = await resolveCredentials(settings, ctx, deadline.signal);
+  // THE SUBSCRIPTION ROUTE RESOLVES ITS CREDENTIAL FROM THE CONTEXT, so the registry this call
+  // resolved has to be IN that context. Without this line the selection above could name `codex` from
+  // the session's registry while the resolver below read a context that carried none, and a
+  // signed-in machine was told to connect a login it already had.
+  const subscriptionCtx = contextWith(settings, ctx, registryFor(settings, ctx));
+  const credentials = await resolveCredentials(settings, subscriptionCtx, deadline.signal);
 
   ensureLive(deadline);
   // The destination is composed only now, once every refusal that costs nothing has already
@@ -1468,6 +1483,9 @@ async function performProvider(input) {
     throw new ImageFailure("provider-unavailable", "");
   }
   const registry = registryFor(settings, ctx);
+  // Everything below this line — the readiness read, the credential resolution and the request — sees
+  // the SAME registry. Threading it through the context is what makes the fallback real.
+  const callCtx = contextWith(settings, ctx, registry);
   const readiness = roster.readiness(picked.route.provider, registry);
   if (readiness === null) throw new ImageFailure("not-ready", UNKNOWN_PROVIDER);
   if (readiness.ready !== true) throw new ImageFailure("not-ready", readiness.message);

@@ -10,7 +10,7 @@ render then requires `html`.
 
 ## The version is pinned
 
-`hyperframes@0.7.17`, reached as `npx --yes hyperframes@0.7.17 <step>` on Node 22 or later, with
+`hyperframes@0.10.42`, reached as `npx --yes hyperframes@0.10.42 <step>` on Node 22 or later, with
 ffmpeg installed. An agent never types a version, never asks for `latest`, never names a package
 argument: the pin lives in the engine module, so a rerun reaches what the first run reached.
 ## A refusal is final

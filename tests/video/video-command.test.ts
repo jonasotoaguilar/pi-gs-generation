@@ -2158,8 +2158,8 @@ describe('the saved defaults are header lines above the lists (S21)', () => {
 // --- T9 (S22): HyperFrames installs after a confirmation, and every refusal is a panel line ------
 
 describe('enter on HyperFrames installs it behind a confirmation (S22)', () => {
-  const HYPERFRAMES_COMMAND = 'npx --yes hyperframes@0.7.17 doctor --json';
-  const HYPERFRAMES_ARGV = Object.freeze(['--yes', 'hyperframes@0.7.17', 'doctor', '--json']);
+  const HYPERFRAMES_COMMAND = 'npx --yes hyperframes@0.10.42 doctor --json';
+  const HYPERFRAMES_ARGV = Object.freeze(['--yes', 'hyperframes@0.10.42', 'doctor', '--json']);
 
   function hyperframesInstaller({ runs, status = 0 }) {
     return createInstaller({
@@ -2206,7 +2206,7 @@ describe('enter on HyperFrames installs it behind a confirmation (S22)', () => {
     assert.equal(host.confirms.length, 1);
     assert.equal(host.confirms[0].title, 'Install HyperFrames?');
     const detail = host.confirms[0].detail;
-    for (const fact of ['hyperframes@0.7.17', HYPERFRAMES_COMMAND, 'npm registry', 'Node 22', 'ffmpeg', 'npx cache']) {
+    for (const fact of ['hyperframes@0.10.42', HYPERFRAMES_COMMAND, 'npm registry', 'Node 22', 'ffmpeg', 'npx cache']) {
       assert.ok(detail.includes(fact), `the dialog states ${fact}: ${detail}`);
     }
     assert.deepEqual(runs, [{ bin: 'npx', argv: [...HYPERFRAMES_ARGV], timeoutMs: 600000 }],

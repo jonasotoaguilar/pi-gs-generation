@@ -2,8 +2,8 @@
 // T7 (S5 — video-generation): the HyperFrames engine as the OPTIONAL second renderer.
 //
 // Contract under test:
-// - The package version is PINNED (`hyperframes@0.7.17`) and every step runs through ONE fixed
-//   argv: `npx --yes hyperframes@0.7.17 lint --json`, `... validate --json` (plus `--no-contrast`
+// - The package version is PINNED (`hyperframes@0.10.42`) and every step runs through ONE fixed
+//   argv: `npx --yes hyperframes@0.10.42 lint --json`, `... validate --json` (plus `--no-contrast`
 //   only when asked), `... inspect --json` and `... render --output <file> --fps <n> --quality
 //   <quality>`, each with its own bound and with the workspace as the child's `cwd`. No argv is ever
 //   a shell string.
@@ -11,7 +11,7 @@
 //   and cannot see a collapsed layout. A non-empty finding set is a defect, and so is an answer this
 //   pass cannot read at all (JSON that does not parse, a shape with no finding set, `ok: false`).
 //   Either way the render never runs, and the refusal is one fixed sentence.
-// - `doctor` asks `node --version`, `ffmpeg -version` and `npx --yes hyperframes@0.7.17 doctor
+// - `doctor` asks `node --version`, `ffmpeg -version` and `npx --yes hyperframes@0.10.42 doctor
 //   --json`, parses the Node major (>= 22) and answers ONE structured blocker per missing piece
 //   with a fixed sentence naming it. A host below Node 22 is refused as `node` and `npx` is not
 //   asked at all.
@@ -153,7 +153,7 @@ function healthyRun(extra = {}) {
     node: { status: 0, stdout: 'v22.11.0\n', stderr: '', error: null },
     ffmpeg: { status: 0, stdout: 'ffmpeg version 6.1.1-static\n', stderr: '', error: null },
     npx: (bin, argv) => {
-      if (argv.includes('doctor')) return { status: 0, stdout: '{"version":"0.7.17","ok":true}\n', stderr: '', error: null };
+      if (argv.includes('doctor')) return { status: 0, stdout: '{"version":"0.10.42","ok":true}\n', stderr: '', error: null };
       if (argv.includes('inspect')) return { status: 0, stdout: INSPECT_CLEARED, stderr: '', error: null };
       return OK;
     },
@@ -212,7 +212,7 @@ const PACKAGE_JSON = '{\n  "name": "video-composition",\n  "private": true,\n  "
 
 describe('the pinned HyperFrames runtime', () => {
   test('the version is frozen at the pinned one', () => {
-    assert.equal(HYPERFRAMES_VERSION, '0.7.17');
+    assert.equal(HYPERFRAMES_VERSION, '0.10.42');
   });
 
   test('doctor asks node, ffmpeg and the pinned package, and reports each of them', async () => {
@@ -223,14 +223,14 @@ describe('the pinned HyperFrames runtime', () => {
       { bin: 'ffmpeg', argv: ['-version'], opts: { timeoutMs: 30000 } },
       {
         bin: 'npx',
-        argv: ['--yes', 'hyperframes@0.7.17', 'doctor', '--json'],
+        argv: ['--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
         opts: { timeoutMs: 300000 },
       },
     ]);
     assert.equal(result.ok, true);
     assert.deepEqual(result.node, { ok: true, version: '22.11.0' });
     assert.deepEqual(result.ffmpeg, { ok: true, version: '6.1.1-static' });
-    assert.deepEqual(result.hyperframes, { ok: true, version: '0.7.17' });
+    assert.deepEqual(result.hyperframes, { ok: true, version: '0.10.42' });
     assert.deepEqual(result.blockers, []);
   });
 
@@ -251,7 +251,7 @@ describe('the pinned HyperFrames runtime', () => {
     assert.equal(offlineResult.ok, true);
     assert.deepEqual(
       offline.calls.find((call) => call.bin === 'npx').argv,
-      ['--no-install', '--yes', 'hyperframes@0.7.17', 'doctor', '--json'],
+      ['--no-install', '--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
       '--no-install sits immediately after npx',
     );
     assert.deepEqual(
@@ -266,7 +266,7 @@ describe('the pinned HyperFrames runtime', () => {
     assert.equal((await doctor({ run: online })).ok, true);
     assert.deepEqual(
       online.calls.find((call) => call.bin === 'npx').argv,
-      ['--yes', 'hyperframes@0.7.17', 'doctor', '--json'],
+      ['--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
     );
   });
 
@@ -664,26 +664,26 @@ describe('the render pipeline', () => {
     assert.deepEqual(run.calls, [
       { bin: 'node', argv: ['--version'], opts: { timeoutMs: 30000 } },
       { bin: 'ffmpeg', argv: ['-version'], opts: { timeoutMs: 30000 } },
-      { bin: 'npx', argv: ['--yes', 'hyperframes@0.7.17', 'doctor', '--json'], opts: { timeoutMs: 300000 } },
+      { bin: 'npx', argv: ['--yes', 'hyperframes@0.10.42', 'doctor', '--json'], opts: { timeoutMs: 300000 } },
       {
         bin: 'npx',
-        argv: ['--yes', 'hyperframes@0.7.17', 'lint', '--json'],
+        argv: ['--yes', 'hyperframes@0.10.42', 'lint', '--json'],
         opts: { timeoutMs: 120000, cwd: input.directory },
       },
       {
         bin: 'npx',
-        argv: ['--yes', 'hyperframes@0.7.17', 'validate', '--json'],
+        argv: ['--yes', 'hyperframes@0.10.42', 'validate', '--json'],
         opts: { timeoutMs: 120000, cwd: input.directory },
       },
       {
         bin: 'npx',
-        argv: ['--yes', 'hyperframes@0.7.17', 'inspect', '--json'],
+        argv: ['--yes', 'hyperframes@0.10.42', 'inspect', '--json'],
         opts: { timeoutMs: 600000, cwd: input.directory },
       },
       {
         bin: 'npx',
         argv: [
-          '--yes', 'hyperframes@0.7.17', 'render',
+          '--yes', 'hyperframes@0.10.42', 'render',
           '--output', input.output,
           '--fps', '30',
           '--quality', 'standard',
@@ -737,7 +737,7 @@ describe('the render pipeline', () => {
       probe: fakeProbe({ 'out.mp4': 1 }),
     });
     const validate = asked.calls.find((call) => call.argv.includes('validate'));
-    assert.deepEqual(validate.argv, ['--yes', 'hyperframes@0.7.17', 'validate', '--json', '--no-contrast']);
+    assert.deepEqual(validate.argv, ['--yes', 'hyperframes@0.10.42', 'validate', '--json', '--no-contrast']);
   });
 
   test('the quality is one of the closed set, and standard is the default', async () => {
