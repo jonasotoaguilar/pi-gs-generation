@@ -45,7 +45,7 @@ const EMPTY_TEXT = 'no output yet';
  * own cell shared by the two slots, and the host builds the result component before it renders the
  * pass, so the heading above carries the model on the same frame the answer first appears.
  */
-const ANSWER_MARK = Symbol.for('pi-gs-generation.image-card-answer');
+const ANSWER_MARK = Symbol.for('pi-studio-generation.image-card-answer');
 
 const asObject = (value) => (value !== null && typeof value === 'object' ? value : {});
 

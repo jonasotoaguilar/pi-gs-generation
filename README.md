@@ -1,4 +1,4 @@
-# pi-gs-generation
+# pi-studio-generation
 
 Image and video generation for [Pi](https://pi.dev): pick a provider, generate an image, assemble a video. Two extensions, no host
 plugin, nothing to install but this.
@@ -9,7 +9,7 @@ reads credentials only through `/login`.
 ## Install
 
 ```sh
-pi install npm:pi-gs-generation
+pi install npm:pi-studio-generation
 ```
 
 Requires Node `^22.19.0 || >=23.6.0` and an `ffmpeg` on `PATH` for video assembly.

@@ -2,7 +2,7 @@
 // Compiles the package's TypeScript sources into `dist/` for the published tarball.
 //
 // Node refuses to strip types for ANY file under a `node_modules` directory, and Pi installs this
-// package under one (`~/.pi/agent/npm/node_modules/pi-gs-generation/`), so a tarball that ships
+// package under one (`~/.pi/agent/npm/node_modules/pi-studio-generation/`), so a tarball that ships
 // `extensions/image.ts` fails before the entry runs. The repository stays TypeScript; what ships is
 // this build's output.
 //

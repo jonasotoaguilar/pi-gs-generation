@@ -18,7 +18,7 @@ const MANIFEST = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "ut
 
 // The generation code writes settings and generated files under Pi's agent directory, so this run
 // must not reach the developer's real one. It is a scratch directory, removed when the run ends.
-const AGENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "pi-gs-generation-smoke-"));
+const AGENT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "pi-studio-generation-smoke-"));
 process.env.PI_CODING_AGENT_DIR = AGENT_DIR;
 
 // The entry files `pi.extensions` names, in the order a directory listing gives them: the two
