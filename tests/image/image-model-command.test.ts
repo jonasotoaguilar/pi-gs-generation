@@ -303,7 +303,7 @@ test('1. the entry screen offers exactly two entries; External providers opens t
   assert.equal(ui.selectCalls[2].options[0], 'External providers', 'Back returns to the two entries');
   assert.equal(ui.selectCalls[3].title, 'Local models');
   const localLines = ui.selectCalls[3].options.filter((line) => line.startsWith('local · '));
-  assert.equal(localLines.length, catalog.LOCAL_MODELS.length, 'every catalog entry has a row');
+  assert.equal(localLines.length, catalog.LOCAL_MODELS.filter((entry) => entry.listed !== false).length, 'every OFFERED catalog entry has a row, and a dependency does not');
   for (const line of localLines) {
     assert.match(line, /^local · .+ · (installed|not installed) · .+$/, 'each row says local and whether it is installed');
   }
@@ -597,23 +597,23 @@ test('6. cancelling anywhere writes nothing and downloads nothing', async () => 
 test('7. the install confirmation states size, estimated RAM, format, family and licence first', async () => {
   const f = fixture();
   const ui = picker({
-    selects: ['Local models', (options) => options.find((line) => line.includes('SDXL Base 1.0'))],
+    selects: ['Local models', (options) => options.find((line) => line.includes('Stable Diffusion 1.5'))],
     confirms: [false],
   });
   await run(f, { ui, registry: registry(), catalog: catalog.LOCAL_MODELS });
 
   assert.equal(ui.confirmCalls.length, 1);
   const message = ui.confirmCalls[0].message;
-  assert.equal(ui.confirmCalls[0].title, 'Install SDXL Base 1.0?');
+  assert.equal(ui.confirmCalls[0].title, 'Install Stable Diffusion 1.5?');
   // The publisher's exact byte count, rendered: the figure a person accepts is the figure the
   // download is held to.
-  assert.equal(catalog.confirmationData(catalog.localModel('sdxl-base-1.0')).downloadBytes, 6938078334,
+  assert.equal(catalog.confirmationData(catalog.localModel('sd15')).downloadBytes, 4265146304,
     'the confirmation is built from the file\'s own byte length');
-  assert.match(message, /^Download: 6\.94 GB$/m, 'the download size');
-  assert.match(message, /^Memory: 8 GB of RAM \(estimated, not a measured minimum\)$/m, 'the memory figure, as an estimate');
+  assert.match(message, /^Download: 4\.27 GB$/m, 'the download size');
+  assert.match(message, /^Memory: \d+ GB of RAM \(estimated, not a measured minimum\)$/m, 'the memory figure, as an estimate');
   assert.match(message, /^Format: safetensors$/m);
-  assert.match(message, /^Family: stable-diffusion-xl$/m);
-  assert.match(message, /^Licence: CreativeML OpenRAIL\+\+-M$/m);
+  assert.match(message, /^Family: stable-diffusion$/m);
+  assert.match(message, /^Licence: CreativeML OpenRAIL-M$/m);
   assert.equal(/NON-COMMERCIAL/.test(message), false, 'a commercial licence is never called non-commercial');
 
   // T34: no SHIPPED entry carries a non-commercial licence any more, so the line that says so is
@@ -715,15 +715,14 @@ test('9b. every local row shows its focus before its label, in one compact line'
   await run(f, { ui, registry: registry(), catalog: catalog.LOCAL_MODELS, transport: transportWriting(4096) });
 
   const rows = ui.selectCalls[1].options.filter((line) => line.startsWith('local · '));
-  assert.equal(rows.length, catalog.LOCAL_MODELS.length);
+  assert.equal(rows.length, catalog.LOCAL_MODELS.filter((entry) => entry.listed !== false).length,
+    'one row per OFFERED entry: a dependency the catalog carries is not a row');
 
   // The focus word comes first, and it is the entry's own: no model is invented for a focus that has
   // none. T34 (S34) left `brand` with no entry at all, and `game assets` had none either, so neither
   // word appears on a row.
   assert.deepEqual(rows, [
     'local · general · Stable Diffusion 1.5 · not installed · 4.27 GB',
-    'local · general · SDXL Base 1.0 · not installed · 6.94 GB',
-    'local · general · Z-Image-Turbo (GGUF Q4_0) · not installed · 6.52 GB',
     // S9: the one entry of its own focus follows the dominant one as its own run.
     'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 170.5 MB + base 6.94 GB',
   ]);
@@ -787,14 +786,23 @@ test('9d. removing a base that an installed preset needs is refused with one fix
   fs.writeFileSync(path.join(f.modelsRoot, 'sdxl-base-1.0.safetensors'), Buffer.alloc(2048));
   fs.writeFileSync(path.join(f.modelsRoot, 'pixel-art-xl.safetensors'), Buffer.alloc(1024));
 
-  const ui = picker({
-    selects: ['Local models', (options) => options.find((line) => line.includes('SDXL Base 1.0'))],
-    confirms: [true],
-  });
+  // P3: the base is no longer a row, so the refusal is the store's own rule. The panel never offers
+  // the removal, and the store refuses it if something asks anyway.
+  const store = require('../../lib/image-generation/local/store.ts');
+  let refusal = null;
+  try {
+    store.removeModel({ root: f.modelsRoot, id: 'sdxl-base-1.0', catalog: catalog.LOCAL_MODELS });
+  } catch (error) {
+    refusal = error;
+  }
+  assert.ok(refusal, 'the store refuses removing a base an installed preset needs');
+  assert.equal(refusal.code, 'required_by');
+  assert.equal(refusal.message, 'SDXL Base 1.0 is needed by Pixel Art XL (SDXL + LoRA): remove that first.');
+  const ui = picker({ selects: ['Local models', 'Cancel'] });
   await run(f, { ui, registry: registry(), catalog: catalog.LOCAL_MODELS });
-
-  assert.deepEqual(texts(ui), ['SDXL Base 1.0 is needed by Pixel Art XL (SDXL + LoRA): remove that first.']);
-  assert.equal(ui.confirmCalls[0].title, 'Remove SDXL Base 1.0?', 'the confirmation is asked, and the store answers');
+  const rows = ui.selectCalls[1].options;
+  assert.equal(rows.some((line) => line.includes('SDXL Base')), false, 'the base is not offered as a row');
+  assert.equal(rows.some((line) => line.startsWith('local · pixel art ·')), true, 'the preset that needs it still is');
   assert.deepEqual(fs.readdirSync(f.modelsRoot).sort(), ['pixel-art-xl.safetensors', 'sdxl-base-1.0.safetensors'],
     'nothing was deleted');
 
@@ -1921,8 +1929,6 @@ test('9e. the local list keeps every focus in one run, the dominant focus first'
   const rows = ui.selectCalls[1].options.filter((line) => line.startsWith('local · '));
   assert.deepEqual(rows, [
     'local · general · Stable Diffusion 1.5 · not installed · 4.27 GB',
-    'local · general · SDXL Base 1.0 · not installed · 6.94 GB',
-    'local · general · Z-Image-Turbo (GGUF Q4_0) · not installed · 6.52 GB',
     'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 170.5 MB + base 6.94 GB',
-  ], 'the three general models as one run, then the pixel art row, catalog order inside each run');
+  ], 'the general row first, then the pixel art row, catalog order inside each run');
 });

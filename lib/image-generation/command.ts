@@ -335,7 +335,10 @@ function localRows({ root, entries }) {
   }
   const byId = new Map();
   for (const item of installed) byId.set(item.id, item);
-  const rows = orderByFocus(entries).map((entry) => ({
+  // `entries` keeps every catalog entry — the store needs a dependency to be able to find it — and
+  // the LIST offers only the rows a person chooses: `listed: false` is an entry the catalog carries
+  // for another one's sake.
+  const rows = orderByFocus(entries.filter((entry) => entry.listed !== false)).map((entry) => ({
     kind: 'local',
     id: entry.id,
     label: entry.label,

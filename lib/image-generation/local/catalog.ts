@@ -114,6 +114,10 @@ const LOCAL_MODELS = Object.freeze([
     loraMultiplier: null,
   }),
   Object.freeze({
+    // NOT A ROW: `sdxl-base-1.0` is the base `pixel-art-xl` requires, so it stays in the catalog for
+    // the store and the runtime to find, and the local-models list stops offering it on its own — it
+    // weighs almost what the specialised preset weighs and the owner called them identical.
+    listed: false,
     id: 'sdxl-base-1.0',
     label: 'SDXL Base 1.0',
     family: 'stable-diffusion-xl',
@@ -179,60 +183,6 @@ const LOCAL_MODELS = Object.freeze([
     // The card: "Works with 0.9 and 1.0", and 1.2 is the strength it recommends for the LCM recipe
     // above, which this entry does not use. So 1.0 is the multiplier stated here.
     loraMultiplier: 1,
-  }),
-  Object.freeze({
-    id: 'z-image-turbo',
-    label: 'Z-Image-Turbo (GGUF Q4_0)',
-    family: 'z-image',
-    focus: 'general',
-    // All three publishers' cards state Apache-2.0 (the leejet GGUF, the Comfy-Org repack and the
-    // unsloth text encoder), and the model's own card adds no restriction.
-    license: 'Apache-2.0',
-    components: Object.freeze([
-      Object.freeze({
-        role: 'diffusion',
-        file: 'z_image_turbo-Q4_0.gguf',
-        source: 'https://huggingface.co/leejet/Z-Image-Turbo-GGUF/resolve/main/z_image_turbo-Q4_0.gguf',
-        downloadBytes: 3683370944,
-        sha256: '2bc57986874c84f7ec6d02d9d7070a53b0029954a0e38a6e1342eb91095572f5',
-      }),
-      Object.freeze({
-        role: 'vae',
-        file: 'ae.safetensors',
-        // sd.cpp's `z_image.md` names this VAE; the Comfy-Org repack publishes it as a separate file
-        // under `split_files/vae/`. The tree API reports 335304388 bytes, so that is the figure
-        // stated and the download's bound is honest.
-        source: 'https://huggingface.co/Comfy-Org/Z-Image-Turbo/resolve/main/split_files/vae/ae.safetensors',
-        downloadBytes: 335304388,
-        sha256: 'afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38',
-      }),
-      Object.freeze({
-        role: 'llm',
-        file: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
-        // The exact text-encoder file sd.cpp's `z_image.md` names in its Z-Image-Turbo example
-        // (`--llm .../Qwen3-4B-Instruct-2507-Q4_K_M.gguf`), from the GGUF repack that adds none.
-        source: 'https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
-        downloadBytes: 2497281120,
-        sha256: '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597',
-      }),
-    ]),
-    requires: Object.freeze([]),
-    // The model card: it "fits comfortably within 16G VRAM consumer devices"; sd.cpp runs it at 4 GB
-    // of VRAM with offloading. This is the card's figure, and it is an estimate.
-    minRamBytes: 16000000000,
-    ramBasis: 'estimate',
-    cpuPractical: null,
-    // The card's own example is `height=1024, width=1024`; the sd.cpp example renders 512x1024.
-    sizes: Object.freeze(['1024x1024', '512x1024', '1024x512']),
-    defaultSize: '1024x1024',
-    // The card's model table: Z-Image-Turbo runs 8 NFEs (the family's base variant runs 50).
-    steps: Object.freeze({ min: 1, max: 50, default: 8 }),
-    // The card says guidance must be 0 for the Turbo model, which is diffusers' spelling of "no
-    // CFG"; sd.cpp's Z-Image-Turbo example spells the same thing `--cfg-scale 1.0`.
-    guidance: 1,
-    sampler: 'euler',
-    promptPrefix: '',
-    loraMultiplier: null,
   }),
 ]);
 

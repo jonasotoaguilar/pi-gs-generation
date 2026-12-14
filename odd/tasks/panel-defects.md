@@ -86,3 +86,23 @@ en video no me deja ni cambiar default o project a hyperframe por ejemplos, hay 
 ```
 eos, si es glboal no sale nada, solo si es priject sale algo como "(u)" o un icono, que lo distinga
 ```
+
+### L3 — the owner settles the scope model (verbatim)
+
+```
+majke default es el global, solo que se llama default, es el default base para todos
+```
+```
+use un sesion in session seria el default de la sesion, el de projet no va te dije, es default por defecto y se sobrescribe por el de usar en sesion
+```
+
+THE MODEL, as decided: TWO scopes and no more.
+- `d` = **make default**: the base default for everyone (what the code calls the global document). Its
+  text is "make default", never "global".
+- `u` = **use in session**: the session's own default, which overrides the base default for the life of
+  that session. It writes no settings document.
+- There is NO project scope any more. It leaves the panels, the legends, the headers and the selection
+  reads: `s project` goes with it.
+
+So S1/S2/S9 are rewritten by this entry: S2's texts are `d make default` and `u use in session`, S1 is
+"`s` is gone; there is no project default to set", and S9's project marker is gone with the scope.
