@@ -1,0 +1,81 @@
+# Panel defects — image and video pickers
+
+Reported by the owner against 0.1.2, from the live panels. Every entry is his own words.
+
+## Specs
+
+S1. In the image picker, `s` MUST set the provider for the project. Today pressing it moves the person
+    somewhere else ("local projects") and the project default cannot be set.
+
+S2. The keys and their texts are about SCOPE, not about files:
+    `d` = "make default" (the default, not "global"), `u` = "use in session". The legend says
+    `d global · s project` today and must say what those two key do instead.
+
+S3. The local model catalog keeps the lightest (`sd15`) and the specialised one (`pixel-art-xl`);
+    `sdxl-base-1.0` and `z-image-turbo` are dropped: they weigh almost the same and are similar.
+
+S4. The video download panel's frame closes: its border is cut in half today.
+
+S5. After a download finishes, a configured option becomes the default automatically when it is the
+    only configured one. When the last configured option is removed, the default goes back to none.
+    Setting `d`/`u` must work for EVERY video option, HyperFrames included.
+
+S6. In the image local-model download, the progress bar is its OWN panel, like the video one — not a
+    line under the list.
+
+S7. Cancelling a download leaves nothing behind, in image and in video: no `.partial`, no half file, no
+    scratch directory.
+
+S8. After setting a default, the panel that is open shows it at once (header and rows), and focus stays
+    where the person is: setting a default must not move the cursor into the local list.
+
+S9. The `· current: <model>` suffix on a provider row is gone: the header already states the model. A
+    row that is the PROJECT default carries a small marker (for example `(s)`) so it is clear the
+    default shown is that project's, not the global one.
+
+S10. Each of these is fixed with a check that renders the REAL component at 80 and 120 columns, presses
+    the real keys, and asserts both the frame and the state that results — not just a state change.
+
+## Tasks
+
+| ID | What | Specs |
+| --- | --- | --- |
+| P1 | `s` sets project scope; it no longer navigates away. | S1 |
+| P2 | Legend and keys: `d` make default, `u` use in session, everywhere they appear. | S2 |
+| P3 | Catalog: drop `sdxl-base-1.0` and `z-image-turbo`. | S3 |
+| P4 | Video install frame closes at every width. | S4 |
+| P5 | Auto-default on install, none on removal; `d`/`u` work for every video option. | S5 |
+| P6 | Image local download gets its own panel. | S6 |
+| P7 | Cancel cleans up partial artifacts, image and video. | S7 |
+| P8 | Frame and focus update at once when a default changes. | S8 |
+| P9 | Drop `· current:`; mark the project default. | S9 |
+| P10 | Real-component verification for each. | S10 |
+
+## Log
+
+### L1 — verbatim
+
+```
+apreto "s" y me mueve a local projects, nose que mieda hiciste, no me deja setear como modelo para el projeto especifico, ademas que no tiene sentido, la teclas tampto no seria "d" deberia ser default (defaul no global) (make default) y "u" (use in sesssion), esos textos.
+```
+```
+y sacaria el sdcl base o z image turbo, pesan casi lo mismo, y me imagino que son similares, no tiene sentido, el primero se deja porque es mas liviando y el ultimo porque es especializado, pero esos 2 me parecen identicos.
+```
+```
+el dowloiading de video funciona bien pero mira el diseno, el circculo o borde quedo a medias, quedo mal, pero funciona la descarga bien, solo revisar y corregir eso, verificar que quedara bien.
+```
+```
+otro defecto es que tras descargar en video no se configuro, si solo tengo una opcion configrada deberia quedar esa automatico como default, si la elimino y pasa a 0 o es cero ahi queda ninguna denuevo, igual ahi tambioen pasa lo mismo que default y project no funciona, pero como dije el nomre es "d" (make default), "u" (use in session)"
+```
+```
+otro bug es en descarga de local en modelos en imagen, su barra de descarga queda abahjo y deberia ser panel aparte como en video, igual revisa que en ambos que cancelar descarga no deje archivos a media o basura, que se cancle y borre si dejo algo a medias.
+```
+```
+ahi me sale que cambio el default pero en el mismo panel no se actualizo ademas que tras eso me mueve a local ni idea, esta todo muy bugeado.
+```
+```
+y eso esta demas, si dentro del panel sale el activo es repetir info que ya tiene su lugar, en el caso de que la opcuion mostrada fuera de project se le pone una (s) o algo asi, solo un indicador que la defautl que sale es la de ese projecto no la default global base.
+```
+```
+en video no me deja ni cambiar default o project a hyperframe por ejemplos, hay muchos que corregir, y que nose como verificas que te pasan tantos errores
+```
