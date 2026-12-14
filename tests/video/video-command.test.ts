@@ -2457,3 +2457,30 @@ describe('the panel leaves the host its chrome', () => {
     assert.ok(host.renders.includes(true), 'the close path asks the host for a full repaint');
   });
 });
+
+describe('the download panel answers the cancel key the host delivers', () => {
+  test('a keybinding-shaped escape (CSI-u) cancels the install', async () => {
+    const escapeSequence = '\u001b[27u';
+    const host = createHost({
+      store: settingsStore({ global: { ...STORED } }),
+      states: { ...ALL_READY, piper: 'not installed' },
+      confirmation: { lines: ['Download: 12 MB', 'Licence: MIT'] },
+      keybindings: { matches: (data, action) => action === 'tui.select.cancel' && data === escapeSequence },
+      install: async (_optionId, options) => new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new Error('cancelled')));
+      }),
+    });
+    const { pending, component } = await openTtsSection(host);
+    component.handleInput(ENTER);
+    await waitFor(() => host.mounts.length === 2, 'the progress overlay');
+
+    host.mounts[1].component.handleInput(escapeSequence);
+    await waitFor(() => host.notices.length === 1, 'the cancel notice');
+
+    assert.equal(host.notices[0].text, MESSAGES.cancelled);
+    assert.equal(host.notices[0].text, 'Installation cancelled; nothing was installed.');
+
+    closePanel(component);
+    await pending;
+  });
+});

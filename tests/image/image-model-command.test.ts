@@ -1590,7 +1590,7 @@ function installHost(script, options: any = {}) {
       return new Promise((resolve) => {
         const paint = () => frames.push(strip(view.render(100)));
         const hostTui = { terminal: { rows: 30 }, requestRender: paint };
-        const view = factory(hostTui, null, {}, resolve);
+        const view = factory(hostTui, null, options.keybindings ?? {}, resolve);
         mounts.push({ view, keys, firstFrame: strip(view.render(100)) });
         for (const key of keys) view.handleInput(key);
       });
@@ -1614,46 +1614,51 @@ function transportReporting(bytes) {
 const BLOCK_BAR = '█';
 const BLOCK_EMPTY = '░';
 
-test('19. the panel draws the install block while the bytes arrive, and the row comes back installed', async () => {
+test('19. the download paints its OWN panel while the bytes arrive, and the list never carries a progress row', async () => {
   const f = fixture();
-  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], ['\u001b', '\u001b']]);
+  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], [], ['\u001b', '\u001b']]);
   const transport = transportReporting(4096);
   const result = await run(f, { ui, registry: registry(), catalog: tinyCatalog(), transport });
 
   assert.equal(result.changed, true);
   assert.equal(transport.calls.length, 1);
-  assert.equal(ui.mounts.length, 2, 'one mount during the install and one after it, never one per tick');
+  // S6: a second panel for the download, then the picker mounted again with the fresh ground.
+  assert.equal(ui.mounts.length, 3, 'the picker, the download panel, and the picker again — never one mount per tick');
 
-  const during = ui.frames.filter((frame) => frame.includes('↓ Tiny Model'));
-  assert.ok(during.length > 0, 'the block is drawn while the bytes arrive, inside the same frame');
-  const lines = during[0].split('\n');
-  assert.equal(
-    lines.some((line) => /^│ ↓ Tiny Model · 2048 B of 4096 B · 50% +│$/.test(line)),
-    true,
-    'the component, its bytes, the total and the percentage',
-  );
+  const listFrame = ui.mounts[0].firstFrame;
+  assert.equal(listFrame.includes(BLOCK_BAR), false, 'the list frame never carries the bar');
+  assert.equal(listFrame.includes('↓ Tiny Model'), false, 'nor the progress line it used to paint under the list');
+
+  const download = ui.mounts[1].firstFrame;
+  assert.match(download, /╭─ Downloading ─+ esc ─╮/, 'the download is its own framed panel, like the video one');
+  assert.match(download, /│ Downloading Tiny Model +│/, 'the component it is fetching');
+  assert.match(download, /│ 0 B of 4096 B +│/, 'the stated total before the first byte');
+  // The ticks repaint that same panel: the half-way frame is the one a person reads while the bytes arrive.
+  const halfway = ui.frames.find((frame) => frame.includes('2048 B of 4096 B'));
+  assert.ok(halfway !== undefined, 'the panel carries the bytes received and the total as they arrive');
+  const lines = halfway.split('\n');
   const bar = lines.find((line) => line.includes(BLOCK_BAR));
-  assert.ok(bar !== undefined, 'and the bar under it');
-  assert.equal([...bar].filter((char) => char === BLOCK_BAR).length, 12, '50% of 24 cells is filled');
-  assert.equal([...bar].filter((char) => char === BLOCK_EMPTY).length, 12, 'and 12 are empty');
+  assert.ok(bar !== undefined, 'and the bar');
+  assert.equal([...bar].filter((char) => char === BLOCK_BAR).length, 10, '50% of 20 cells is filled');
+  assert.equal([...bar].filter((char) => char === BLOCK_EMPTY).length, 10, 'and 10 are empty');
   assert.match(bar, / 50% +│$/, 'the bar line carries the same percentage');
   assert.equal(lines.filter((line) => line.includes(BLOCK_BAR)).length, 1, 'one bar line, never a second block');
+  assert.match(download, /esc cancel/, 'the one legend entry the download panel advertises');
 
-  assert.equal(ui.frames.some((frame) => frame.includes('· verifying')), true, 'the digest phase the store really enters');
-  assert.equal(ui.frames.some((frame) => frame.includes('· publishing')), true, 'and the phase that takes the entry\'s name');
+  assert.equal(ui.frames.some((frame) => /╭─ Verifying/.test(frame)), true, 'the digest phase the store really enters');
+  assert.equal(ui.frames.some((frame) => /╭─ Publishing/.test(frame)), true, 'and the phase that takes the entry\'s name');
 
-  const after = ui.mounts[1].firstFrame;
-  assert.equal(after.includes(BLOCK_BAR), false, 'the block is gone once the install ends');
-  assert.equal(after.split('\n').some((line) => line.startsWith('│ ↓ ')), false, 'and so is its phase line');
+  const after = ui.mounts[2].firstFrame;
+  assert.equal(after.includes(BLOCK_BAR), false, 'no download panel survives the install');
   assert.match(after, /local · general · Tiny Model · installed · 4096 B on disk/, 'the row tells the truth');
   assert.deepEqual(texts(ui), ['Tiny Model is installed.']);
   assert.equal(ui.statuses[ui.statuses.length - 1].text, undefined, 'the footer status is cleared too');
   assert.deepEqual(store.listInstalled(f.modelsRoot, tinyCatalog()).map((item) => item.id), ['tiny']);
 });
 
-test('19b. a failed install takes the block away and leaves the row missing', async () => {
+test('19b. a failed download closes its panel and leaves the row missing', async () => {
   const f = fixture();
-  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], ['\u001b', '\u001b']]);
+  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], [], ['\u001b', '\u001b']]);
   await run(f, {
     ui,
     registry: registry(),
@@ -1664,9 +1669,10 @@ test('19b. a failed install takes the block away and leaves the row missing', as
     },
   });
 
-  assert.equal(ui.frames.some((frame) => frame.includes('↓ Tiny Model')), true, 'the block was drawn');
-  const after = ui.mounts[1].firstFrame;
-  assert.equal(after.includes(BLOCK_BAR), false, 'the block is gone after the failure');
+  assert.equal(ui.mounts.length, 3, 'the picker, the download panel, and the picker again');
+  assert.equal(ui.frames.some((frame) => frame.includes('╭─ Downloading')), true, 'the download panel was drawn');
+  const after = ui.mounts[2].firstFrame;
+  assert.equal(after.includes(BLOCK_BAR), false, 'and no download panel survives the failure');
   assert.match(after, /local · general · Tiny Model · not installed · 4096 B/, 'the row still reads not installed');
   assert.deepEqual(texts(ui), ['The download did not finish, so nothing was installed.']);
   assert.equal(ui.notifications[0].level, 'error');
@@ -1674,9 +1680,9 @@ test('19b. a failed install takes the block away and leaves the row missing', as
   assert.equal(fs.existsSync(path.join(f.modelsRoot, 'tiny.safetensors')), false);
 });
 
-test('19c. escape in the panel cancels the download, and the block goes with it', async () => {
+test('19c. escape on the download panel cancels the download and closes it', async () => {
   const f = fixture();
-  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], ['\u001b', '\u001b']]);
+  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], [], ['\u001b', '\u001b']]);
   const transport = async (request) => {
     request.onProgress({ receivedBytes: 2048, totalBytes: 4096 });
     await new Promise((_resolve, reject) => {
@@ -1686,18 +1692,39 @@ test('19c. escape in the panel cancels the download, and the block goes with it'
   const running = run(f, { ui, registry: registry(), catalog: tinyCatalog(), transport });
   // Wait until the download is in flight, then press the one key that cancels it.
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(ui.mounts.length, 1, 'the panel the person is looking at is still the mounted one');
-  assert.equal(ui.mounts[0].view.state.progress === null, false, 'its block shows the running download');
-  ui.mounts[0].view.handleInput('\u001b');
+  assert.equal(ui.mounts.length, 2, 'the picker and the download panel above it');
+  const download = ui.mounts[1].view;
+  assert.match(strip(download.render(100)), /2048 B of 4096 B/, 'the panel shows the running download');
+  download.handleInput('\u001b');
   await running;
 
-  assert.equal(ui.mounts[0].view.state.progress, null, 'the bar is cancelled with the download');
-  const after = ui.mounts[1].firstFrame;
-  assert.equal(after.includes(BLOCK_BAR), false, 'the block is gone after the cancel');
+  const after = ui.mounts[2].firstFrame;
+  assert.equal(after.includes(BLOCK_BAR), false, 'no download panel survives the cancel');
   assert.match(after, /local · general · Tiny Model · not installed · 4096 B/, 'the row still reads not installed');
   assert.deepEqual(texts(ui), ['The download was cancelled; nothing was installed.']);
   assert.equal(ui.notifications[0].level, undefined, 'a cancel is not an error');
   assert.deepEqual(store.listInstalled(f.modelsRoot, tinyCatalog()), []);
+});
+
+test('19e. a terminal that sends escape as a keybinding sequence still cancels the download', async () => {
+  const f = fixture();
+  const escapeSequence = '\u001b[27u';
+  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], [], ['\u001b', '\u001b']], {
+    keybindings: { matches: (data, action) => action === 'tui.select.cancel' && data === escapeSequence },
+  });
+  const transport = async (request) => {
+    request.onProgress({ receivedBytes: 1024, totalBytes: 4096 });
+    await new Promise((_resolve, reject) => {
+      request.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    });
+  };
+  const running = run(f, { ui, registry: registry(), catalog: tinyCatalog(), transport });
+  await new Promise((resolve) => setImmediate(resolve));
+  ui.mounts[1].view.handleInput(escapeSequence);
+  await running;
+
+  assert.deepEqual(texts(ui), ['The download was cancelled; nothing was installed.'],
+    'the panel resolves the cancel key through the host keybindings, not raw bytes alone');
 });
 
 test('19d. a progress tick reads no ground and no registry: one read per mount, none per tick', async () => {
@@ -1711,7 +1738,7 @@ test('19d. a progress tick reads no ground and no registry: one read per mount, 
     return modelsOf(provider);
   };
   const reads = [];
-  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], ['\u001b', '\u001b']]);
+  const ui = installHost([['\u001b[B', '\r', '\r', '\r'], [], ['\u001b', '\u001b']]);
   const transport = async (request) => {
     request.onProgress({ receivedBytes: 1024, totalBytes: 4096 });
     reads.push({ status: reg.statusReads.length, models: modelReads.length, mounts: ui.mounts.length });
@@ -1725,10 +1752,10 @@ test('19d. a progress tick reads no ground and no registry: one read per mount, 
 
   assert.equal(reads.length, 2);
   assert.deepEqual(reads[1], reads[0], 'a redraw per tick reads nothing: the same status reads and the same model list');
-  assert.equal(reads[0].mounts, 1, 'and the view is never remounted to show a tick');
-  assert.ok(ui.frames.length > reads.length, 'the same mounted view repaints for each tick');
-  assert.equal(ui.mounts.length, 2, 'the only other mount is the one after the install ends');
-  assert.equal(reg.statusReads.length, reads[0].status * 2, 'each mount reads the roster once, and a tick adds none');
+  assert.equal(reads[0].mounts, 2, 'the picker and the download panel; a tick never mounts another');
+  assert.ok(ui.frames.length > reads.length, 'the same download panel repaints for each tick');
+  assert.equal(ui.mounts.length, 3, 'the only other mount is the picker again after the install ends');
+  assert.equal(reg.statusReads.length, reads[0].status * 2, 'each picker mount reads the roster once, and a tick adds none');
   assert.equal(modelReads.length, reads[0].models * 2, 'and each mount reads the model list once');
 });
 

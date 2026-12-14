@@ -74,12 +74,6 @@ const LOCAL_SELECTION_PREFIX = 'local:';
 const MIN_WIDTH = 24;
 const FIXED_ROWS = 7;
 
-// The install block. 24 cells, filled in the accent role and empty in the dim one, is the
-// shape this panel's bar has always drawn, and the phases are the ones the
-// store and its transport really enter — `downloading` while bytes arrive, `verifying` while the
-// digest is checked, `publishing` while the `.partial` takes the entry's name.
-const PROGRESS_BAR = 24;
-const PROGRESS_PHASES = Object.freeze(['downloading', 'verifying', 'publishing']);
 const DEFAULT_AVAILABLE_ROWS = 24;
 const NO_BINDING = 'That is not an image provider this build knows, so it cannot be the image provider.';
 
@@ -218,47 +212,6 @@ function plural(count, singular, many) {
 
 // A positive figure, or `null` when the value is not one. Zero is a real byte count and a real
 // progress, so it is read separately from "no figure at all".
-function positiveNumber(value) {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
-}
-
-function byteCount(value) {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
-}
-
-// The catalog's one byte vocabulary, and the one value it has no word for: a download that has not
-// written a byte yet is `0 B`, never `unknown`.
-function bytesText(bytes) {
-  return bytes > 0 ? catalog.formatBytes(bytes) : '0 B';
-}
-
-function percentOfFraction(received, total) {
-  if (!(total > 0)) return 0;
-  return Math.min(100, Math.max(0, Math.floor((received * 100) / total)));
-}
-
-// What one progress report means to the block: the phase, the component being fetched, its own
-// bytes and the whole set's. A report this view cannot read — no phase it knows, no component to
-// name — is not drawn at all, so the block never states a phase the code does not enter.
-function progressOf(raw) {
-  if (raw === null || typeof raw !== 'object') return null;
-  if (!PROGRESS_PHASES.includes(raw.phase)) return null;
-  const label = typeof raw.label === 'string' && raw.label !== ''
-    ? raw.label
-    : (typeof raw.file === 'string' ? raw.file : '');
-  if (label === '') return null;
-  const components = positiveNumber(raw.components);
-  return {
-    phase: raw.phase,
-    label,
-    receivedBytes: byteCount(raw.receivedBytes),
-    totalBytes: positiveNumber(raw.totalBytes),
-    overallReceivedBytes: byteCount(raw.overallReceivedBytes),
-    overallTotalBytes: positiveNumber(raw.overallTotalBytes),
-    components: components === null ? 1 : Math.floor(components),
-  };
-}
-
 // The monochrome focus mark plus the row's own plain text; the band is added by `frameRow`.
 function rowText(row, focused) {
   return `${focused ? '▸ ' : '  '}${rowLine(row)}`;
@@ -330,8 +283,7 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
   const state = {
     screen: SCREENS.includes(opts.screen) ? opts.screen : 'entry',
     cursor: 0,
-    // The last progress report while a local row's install runs, and whether one runs.
-    progress: null,
+    // Whether a local row's install runs: the download paints its own panel while it does.
     installing: false,
     // The local row whose install question is on screen, with the facts the caller handed in.
     confirm: null,
@@ -500,16 +452,6 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
     return row.ready === true ? chooseModel() : handOffToLogin();
   }
 
-  // The latest progress report, handed in by the caller while the download runs. It only
-  // replaces state and asks for a repaint: nothing is read, probed or re-listed here.
-  function update(progress) {
-    if (settled) return;
-    const next = progressOf(progress);
-    if (next === null) return;
-    state.progress = next;
-    requestPaint();
-  }
-
   // enter on a local row runs the install (or the removal) IN the panel, through the
   // caller's own seam, so the block can be fed while the bytes arrive. The seam's answer is the
   // only thing that ends it, and it ends on one path: clear the block and settle with `refresh`,
@@ -522,13 +464,12 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
     requestPaint();
     let started;
     try {
-      started = install(row.id, update, confirmed === true ? { confirmed: true } : undefined);
+      started = install(row.id, confirmed === true ? { confirmed: true } : undefined);
     } catch {
       started = null;
     }
     const settle = () => {
       state.installing = false;
-      state.progress = null;
       requestPaint();
       finish({ kind: 'refresh', screen: state.screen });
     };
@@ -740,43 +681,6 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
 
   // A row whose own roles are already decided — the bar paints its filled and empty cells
   // itself — so the frame must not paint over them.
-  function blockRow(width, text) {
-    return `${border('│')} ${rowBody(width, text)} ${border('│')}`;
-  }
-
-  // Which numbers the block states, and the smallest honest answer when it cannot: the whole set's
-  // received/total for an entry of several components once the set's total is known, else this
-  // component's own, else no fraction at all (bytes only).
-  function fractionOf(progress) {
-    if (progress.components > 1 && progress.overallTotalBytes !== null) {
-      return { received: progress.overallReceivedBytes, total: progress.overallTotalBytes };
-    }
-    if (progress.totalBytes !== null) return { received: progress.receivedBytes, total: progress.totalBytes };
-    return null;
-  }
-
-  // The block itself — one line naming the phase and the component being fetched, and,
-  // when there is a total to divide by, the 24-cell bar under it. A source that declared no length
-  // gets no percentage and no bar: nothing here invents a denominator.
-  function progressBlock(width) {
-    const progress = state.progress;
-    if (progress === null) return [];
-    const fraction = fractionOf(progress);
-    const percent = fraction === null ? '' : `${percentOfFraction(fraction.received, fraction.total)}%`;
-    const detail = fraction === null
-      ? `${bytesText(progress.overallReceivedBytes)} downloaded`
-      : `${bytesText(fraction.received)} of ${bytesText(fraction.total)} · ${percent}`;
-    const mark = progress.phase === 'downloading' ? '↓ ' : '';
-    const phase = progress.phase === 'downloading' ? '' : ` · ${progress.phase}`;
-    const lines = [blockRow(width, palette.paint(theme, 'value', `${mark}${progress.label} · ${detail}${phase}`))];
-    if (fraction === null) return lines;
-    const ratio = Math.min(1, Math.max(0, fraction.received / fraction.total));
-    const filled = Math.round(ratio * PROGRESS_BAR);
-    const bar = `${palette.paint(theme, 'accent', '█'.repeat(filled))}${palette.paint(theme, 'dim', '░'.repeat(PROGRESS_BAR - filled))}`;
-    lines.push(blockRow(width, `${bar} ${percent}`));
-    return lines;
-  }
-
   function headerRow(width, label, value) {
     return frameRow(width, `${palette.label(theme, label)}${palette.value(theme, value)}`, null);
   }
@@ -838,11 +742,10 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
     const w = Math.floor(Number(width));
     if (!Number.isFinite(w) || w <= 0) return [];
     const maxRows = availableRows();
-    const block = w < MIN_WIDTH ? [] : progressBlock(w);
-    if (w < MIN_WIDTH || maxRows < FIXED_ROWS + 1 + block.length) {
+    if (w < MIN_WIDTH || maxRows < FIXED_ROWS + 1) {
       return [pad(helpers, fit(helpers, 'Image generation — enlarge the terminal', w), w)];
     }
-    const plan = listPlan(maxRows, block.length);
+    const plan = listPlan(maxRows, 0);
     const header = headerValues();
     const lines = [
       frameTop(w, title()),
@@ -861,7 +764,6 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
       if (plan.down > 0) lines.push(frameRow(w, `↓ ${plan.down} more`, 'count'));
     }
     lines.push(frameRow(w, ''));
-    for (const line of block) lines.push(line);
     lines.push(legendRow(w, legendFor()));
     lines.push(frameBottom(w));
     return lines;
@@ -869,7 +771,7 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
 
   function invalidate() {}
 
-  return { render, handleInput, invalidate, update, state };
+  return { render, handleInput, invalidate, state };
 }
 
 module.exports = {
