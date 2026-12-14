@@ -72,6 +72,7 @@ const runtimeInstall = require('./local/runtime-install.ts');
 const store = require('./local/store.ts');
 const selection = require('./selection.ts');
 const picker = require('./picker-view.ts');
+const { panelRowsFor, repaintOnClose } = require('../shared/panel-host.ts');
 
 // The two entries of the entry screen (spelled once in the view) and the one cancel line.
 const EXTERNAL_HEADER = picker.EXTERNAL_ENTRY;
@@ -844,14 +845,14 @@ function tuiHelpers(injected) {
 
 // The rows the panel may draw, clamped to the terminal's own height.
 function panelRows(hostTui) {
-  let rows = PANEL_MAX_ROWS;
+  let terminalRows = null;
   try {
     const value = hostTui && hostTui.terminal ? hostTui.terminal.rows : undefined;
-    if (Number.isFinite(value) && value > 0) rows = value;
+    if (Number.isFinite(value) && value > 0) terminalRows = value;
   } catch {
     // A hostile host object never breaks the frame.
   }
-  return Math.min(rows, PANEL_MAX_ROWS);
+  return panelRowsFor(terminalRows, PANEL_MAX_ROWS);
 }
 
 // The local models directory: Pi's own agent directory, the one `settings` resolves, plus one
@@ -922,7 +923,7 @@ async function runPickerPanel({ ui, ground, settingsTarget, root, entries, trans
           const abort = cancelLocal;
           if (typeof abort === 'function') abort();
         },
-        done,
+        done: repaintOnClose(hostTui, done),
       }));
     } catch {
       // A host that cannot draw the panel is one fixed sentence, never a stack. The registered

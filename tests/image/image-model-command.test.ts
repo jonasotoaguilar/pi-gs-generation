@@ -1033,11 +1033,14 @@ test('13d. a run that draws its picker is unchanged: a cancel reports nothing, s
 
 // A host that offers `ctx.ui.custom`: each mount receives a scripted key sequence and drives the
 // real pure view the command builds, resolving with the effect the view hands to `done`.
-function panelHost(script, answers?) {
+function panelHost(script, answers?, host: { rows?: number } = {}) {
   const mounts = [];
   const notifications = [];
   const editor = [];
   const selectCalls = [];
+  // Every repaint the command asks of the host, with its argument: `true` is the full repaint.
+  const repaints = [];
+  const terminalRows = Number.isFinite(host.rows) && host.rows > 0 ? host.rows : 30;
   const remaining = script.map((keys) => [...keys]);
   const remainingAnswers = Array.isArray(answers) ? [...answers] : null;
   return {
@@ -1045,6 +1048,7 @@ function panelHost(script, answers?) {
     notifications,
     editor,
     selectCalls,
+    repaints,
     notify(text, level) {
       notifications.push({ text, level });
     },
@@ -1064,7 +1068,12 @@ function panelHost(script, answers?) {
     custom(factory, options) {
       const keys = remaining.shift() || [];
       return new Promise((resolve) => {
-        const hostTui = { terminal: { rows: 30 }, requestRender() {} };
+        const hostTui = {
+          terminal: { rows: terminalRows },
+          requestRender(...args) {
+            repaints.push(args.length === 0 ? 'plain' : args[0]);
+          },
+        };
         const view = factory(hostTui, null, {}, resolve);
         const firstFrame = strip(view.render(100));
         mounts.push({ options, view, keys, firstFrame });
@@ -1856,4 +1865,35 @@ test('u overrides the default for this session only, d writes the base default, 
   assert.deepEqual(readBlock(base.settingsFile), { provider: 'codex' }, 'd writes the base default document');
   const baseHeader = pageRows(baseUi.mounts[1].firstFrame);
   assert.equal(baseHeader[1], 'provider: codex · default', 'the header names it default, never global');
+});
+
+// --- the panel and the host's own chrome -------------------------------------------------
+
+test('the panel leaves the host its chrome: it never takes the footer row or the transcript row', async () => {
+  // A nine-row terminal is the boundary: the panel's own floor (FIXED_ROWS + 1) is 8, and two rows
+  // belong to the host — the footer row and the transcript's minimum. Without the reserve the panel
+  // asks for all nine and the dock starves the footer, which is what it painted over.
+  const tight = fixture();
+  const tightUi = panelHost([['\u001b']], null, { rows: 9 });
+  await run(tight, { ui: tightUi, registry: codexReady() });
+  const tightFrame = tightUi.mounts[0].firstFrame.split('\n');
+  assert.equal(tightFrame.length, 1, 'below its floor the panel draws the one enlargement line');
+  assert.match(tightFrame[0], /Image generation — enlarge the terminal/);
+
+  for (const rows of [12, 16, 20, 30, 40]) {
+    const f = fixture();
+    const ui = panelHost([['\u001b']], null, { rows });
+    await run(f, { ui, registry: codexReady() });
+    const height = ui.mounts[0].firstFrame.split('\n').length;
+    const ceiling = Math.min(24, rows - 2);
+    assert.ok(height <= ceiling, `a ${rows}-row terminal leaves the panel at most ${ceiling} rows (got ${height})`);
+  }
+});
+
+test('closing the panel forces a full repaint, so no panel cell survives in the footer', async () => {
+  const f = fixture();
+  const ui = panelHost([['\u001b']], null, { rows: 30 });
+  await run(f, { ui, registry: codexReady() });
+
+  assert.ok(ui.repaints.includes(true), 'the close path asks the host for a full repaint');
 });

@@ -189,7 +189,7 @@ function createHost(options: any = {}) {
     getEditorText: () => editor[editor.length - 1] ?? '',
     custom: (factory) => new Promise((resolve) => {
       const tui = {
-        requestRender: () => { renders.push(true); },
+        requestRender: (...args) => { renders.push(args.length === 0 ? 'plain' : args[0]); },
         ...(options.terminalRows === undefined ? {} : { terminal: { rows: options.terminalRows } }),
       };
       const component = factory(tui, theme, keybindings, (value) => resolve(value));
@@ -1620,18 +1620,19 @@ describe('the frame', () => {
     await tinyPicker.pending;
 
     // With four header lines above the list, a short host shows the frame it can: the cursor row and
-    // the count of the rows it had to leave out.
+    // the count of the rows it had to leave out. Fourteen rows of terminal give the panel the twelve
+    // it may use: two rows belong to the host's own chrome.
     const short = createHost({
       store: settingsStore({ global: { ...STORED } }),
       states: { ...ALL_READY },
-      terminalRows: 12,
+      terminalRows: 14,
     });
     const shortPicker = await openPicker(short);
     shortPicker.component.handleInput(DOWN);
     shortPicker.component.handleInput(DOWN);
     shortPicker.component.handleInput(DOWN);
     const frame = shortPicker.component.render(80);
-    assert.ok(frame.length <= 12, `never taller than the host: ${frame.length}`);
+    assert.ok(frame.length <= 12, `never taller than the rows the host leaves: ${frame.length}`);
     assert.ok(frame.some((line) => line.includes('▸ Engine · ready')), 'the cursor row is drawn');
     assert.ok(frame.some((line) => /↑ \d+ more/.test(line)), 'and the hidden rows are counted');
     shortPicker.component.handleInput(ESCAPE);
@@ -2425,4 +2426,34 @@ test('the install frame has the same visible width on every row, at 80 and at 12
   }
   closePanel(component);
   await pending;
+});
+
+// --- the panel and the host's own chrome -------------------------------------------------
+
+describe('the panel leaves the host its chrome', () => {
+  test('a short terminal keeps the footer row and the transcript row', async () => {
+    const host = createHost({
+      store: settingsStore({ global: { ...STORED } }),
+      states: { ...ALL_READY },
+      terminalRows: 12,
+    });
+    const { pending, component } = await openPicker(host);
+    const frame = component.render(80);
+    // Two of the terminal's rows belong to the host: the footer and the transcript's minimum.
+    assert.ok(frame.length <= 10, `a 12-row terminal leaves the panel at most 10 rows (got ${frame.length})`);
+    closePanel(component);
+    await pending;
+  });
+
+  test('closing the panel forces a full repaint, so no panel cell survives in the footer', async () => {
+    const host = createHost({
+      store: settingsStore({ global: { ...STORED } }),
+      states: { ...ALL_READY },
+      terminalRows: 30,
+    });
+    const { pending, component } = await openPicker(host);
+    closePanel(component);
+    await pending;
+    assert.ok(host.renders.includes(true), 'the close path asks the host for a full repaint');
+  });
 });
