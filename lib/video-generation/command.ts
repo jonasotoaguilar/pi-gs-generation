@@ -824,9 +824,10 @@ function createInstallProgress(session, initial) {
         finish = done;
         return {
           render(width) {
-            const rows = framedProgressRows(state, hostTheme, width);
-            if (!Number.isInteger(width) || width <= 0) return rows;
-            return rows.map((row) => (row.length > width ? row.slice(0, width) : row));
+            // The frame fits its OWN content to the width it was given (`plainLength`, never the raw
+            // string): slicing here again would count the colour codes as columns and cut the border
+            // off the right edge, which is exactly what it used to do.
+            return framedProgressRows(state, hostTheme, Number.isInteger(width) && width > 0 ? width : undefined);
           },
           handleInput(data) {
             if (closed || data !== PROGRESS_CANCEL_BYTE) return;

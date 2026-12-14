@@ -30,8 +30,9 @@ S8. After setting a default, the panel that is open shows it at once (header and
     where the person is: setting a default must not move the cursor into the local list.
 
 S9. The `· current: <model>` suffix on a provider row is gone: the header already states the model. A
-    row that is the PROJECT default carries a small marker (for example `(s)`) so it is clear the
-    default shown is that project's, not the global one.
+    row that is the PROJECT default carries a small marker so it is clear the default shown is that
+    project's, not the global one. A GLOBAL default carries NOTHING: the absence of the mark is what
+    says global.
 
 S10. Each of these is fixed with a check that renders the REAL component at 80 and 120 columns, presses
     the real keys, and asserts both the frame and the state that results — not just a state change.
@@ -78,4 +79,10 @@ y eso esta demas, si dentro del panel sale el activo es repetir info que ya tien
 ```
 ```
 en video no me deja ni cambiar default o project a hyperframe por ejemplos, hay muchos que corregir, y que nose como verificas que te pasan tantos errores
+```
+
+### L2 — the owner clarifies S9 (verbatim)
+
+```
+eos, si es glboal no sale nada, solo si es priject sale algo como "(u)" o un icono, que lo distinga
 ```

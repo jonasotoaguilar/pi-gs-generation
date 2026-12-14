@@ -2362,6 +2362,7 @@ describe('the pool rows and the GPU line (S9)', () => {
 // as the pickers. The cases below assert the CONTENT rows (what an install reports), so the frame is
 // stripped here and pinned once, in its own case.
 const SGR = /\x1b\[[0-9;]*m/g;
+const stripSgr = (text) => String(text).replace(SGR, '');
 function plainRows(rows) {
   return rows.map((row) => String(row).replace(SGR, ''));
 }
@@ -2396,4 +2397,32 @@ test('a failed install names the exit code and the tail of its own output', () =
   const long = MESSAGES.install_failed_detail('HyperFrames', 2, 'x'.repeat(2000));
   assert.ok(long.length < 700, 'a verbose child cannot flood the answer');
   assert.match(long, /\(exit 2\)/);
+});
+
+// S4 — the frame closes. The render used to slice each row by raw string length, counting colour codes
+// as columns, so with a theme every row was cut and the right border never landed.
+test('the install frame has the same visible width on every row, at 80 and at 120', async () => {
+  const host = createHost({
+    store: settingsStore({ global: { ...STORED } }),
+    states: { ...ALL_READY, piper: 'not installed' },
+    confirmation: { mode: 'native', lines: ['Download: archive.tar.gz, 10 bytes'] },
+    install: async (_id, options) => {
+      options.onProgress({ phase: 'Downloading', component: 'Piper', item: 'archive.tar.gz', receivedBytes: 5, totalBytes: 10 });
+    },
+  });
+  const { pending, component } = await openTtsSection(host);
+  component.handleInput(ENTER);
+  await waitFor(() => host.installs.length === 1, 'the install');
+  await settle();
+  for (const width of [80, 120]) {
+    const rows = host.mounts[1].component.render(width);
+    const visible = rows.map((row) => stripSgr(String(row)));
+    const lengths = visible.map((row) => row.length);
+    assert.equal(new Set(lengths).size, 1, `every row is ${lengths[0]} wide at width ${width}: ${JSON.stringify(visible)}`);
+    assert.ok(visible.every((row) => row.startsWith('╭') || row.startsWith('│') || row.startsWith('╰')), 'every row opens its border');
+    assert.ok(visible.every((row) => row.endsWith('╮') || row.endsWith('│') || row.endsWith('╯')), 'and closes it');
+    assert.equal(lengths[0], width, `the frame spans the full width at ${width}`);
+  }
+  closePanel(component);
+  await pending;
 });
