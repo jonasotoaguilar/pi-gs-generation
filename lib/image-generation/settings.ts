@@ -248,14 +248,11 @@ function blockFrom(raw) {
   return result;
 }
 
-function readFromDocuments({ ctx, env, fs: fsImpl = fs }: ImageSettingsSeam = {}) {
+function readFromDocuments({ env, fs: fsImpl = fs }: ImageSettingsSeam = {}) {
+  // ONE document: the base default. A project document is not a scope any more (odd/tasks/
+  // panel-defects.md L3), so it is not merged in and cannot override what `d` wrote.
   const global = readRawDocument(documentPath({ document: 'global', env }), fsImpl);
-  const merged = { ...blockFrom(global) };
-  if (projectTrusted(ctx)) {
-    const project = readRawDocument(documentPath({ document: 'project', ctx }), fsImpl);
-    Object.assign(merged, blockFrom(project));
-  }
-  return merged;
+  return { ...blockFrom(global) };
 }
 
 // WHERE the selected provider came from, so the caller can keep the two scopes apart
@@ -272,18 +269,53 @@ function documentSources({ ctx, env, fs: fsImpl = fs }: ImageSettingsSeam = {}) 
     }
   };
   return {
-    // The project document is read only when Pi trusts the project (the same rule every other read
-    // here follows).
-    project: projectTrusted(ctx) ? blockIn('project') : {},
+    // A project document is not a scope any more (L3): it is never read, so no header and no
+    // resolution can credit it with a value `d` did not write.
+    project: {},
     global: blockIn('global'),
   };
 }
 
 // The same two-document read, for the one provider-level key it names.
+// THE SESSION'S OWN SELECTION — what `u` (use in session) writes. It lives in this process for the
+// life of the session that chose it and is NEVER written to a settings document: it overrides the base
+// default until the session ends, which is the whole point of the key. Keyed by Pi's session id so two
+// sessions in one process never borrow each other's choice.
+const sessionOverrides = new Map<string, string>();
+
+function sessionKeyOf(ctx: unknown): string {
+  try {
+    const id = (ctx as any)?.sessionManager?.getSessionId?.();
+    return typeof id === 'string' ? id : '';
+  } catch {
+    return '';
+  }
+}
+
+function setSessionProvider(ctx: unknown, selection: unknown): boolean {
+  const key = sessionKeyOf(ctx);
+  const value = typeof selection === 'string' ? selection : '';
+  if (key === '' || value === '') return false;
+  sessionOverrides.set(key, value);
+  return true;
+}
+
+function sessionProvider(ctx: unknown): string {
+  const key = sessionKeyOf(ctx);
+  return key === '' ? '' : sessionOverrides.get(key) ?? '';
+}
+
+function clearSessionProvider(ctx: unknown): boolean {
+  const key = sessionKeyOf(ctx);
+  return key === '' ? false : sessionOverrides.delete(key);
+}
+
+// TWO scopes, as the owner settled it: the session's own choice (`u`) and the base default (`d`).
+// There is no project scope any more: a project document is not read for the provider.
 function providerSources({ ctx, env, fs: fsImpl = fs }: ImageSettingsSeam = {}) {
   const documents = documentSources({ ctx, env, fs: fsImpl });
   return {
-    project: selectedProvider(documents.project),
+    session: sessionProvider(ctx),
     global: selectedProvider(documents.global),
   };
 }
@@ -584,6 +616,9 @@ function writeImageSetting({ document = 'global', key, value, ctx, env, fs: fsIm
 }
 
 module.exports = {
+  clearSessionProvider,
+  sessionProvider,
+  setSessionProvider,
   DOCUMENT_NAMES,
   LOCAL_SELECTION_PREFIX,
   NAMESPACE,

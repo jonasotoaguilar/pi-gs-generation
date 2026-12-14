@@ -733,7 +733,7 @@ describe('image settings read Pi documents and write one key atomically', () => 
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   }
 
-  test('project over global, never an untrusted project, and a per-call value wins last', () => {
+  test('the base default is the only document read, and a per-call value wins last', () => {
     const fixture = settingsFixture();
     writeDocument(fixture.globalFile, {
       theme: 'dark',
@@ -743,9 +743,10 @@ describe('image settings read Pi documents and write one key atomically', () => 
       [settings.NAMESPACE]: { saveDir: '/project', outputFormat: 'jpeg' },
     });
 
+    // L3: a project document is not a scope, so neither the trusted nor the untrusted context reads it.
     assert.deepEqual(
       settings.readImageSettings({ ctx: fixture.trusted, env: fixture.env }),
-      { saveDir: '/project', model: 'global-model', outputFormat: 'jpeg' },
+      { saveDir: '/global', model: 'global-model', outputFormat: 'png' },
     );
     assert.deepEqual(
       settings.readImageSettings({ ctx: fixture.untrusted, env: fixture.env }),
@@ -760,7 +761,7 @@ describe('image settings read Pi documents and write one key atomically', () => 
     assert.deepEqual(effective, {
       saveDir: '/call',
       model: 'global-model',
-      outputFormat: 'jpeg',
+      outputFormat: 'png',
       background: 'transparent',
     });
     assert.equal(settings.SETTING_KEYS.includes('save'), false, 'S7 has a destination, not a save-mode matrix');

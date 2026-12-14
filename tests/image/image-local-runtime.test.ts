@@ -415,30 +415,6 @@ describe('the local runtime validates before it touches the binding (S12)', () =
     assert.equal(seen.contexts[0].vaePath, undefined, 'an adapter is never a context option');
   });
 
-  test('a multi-file model passes its vae and text encoder by role', async () => {
-    const agentRoot = scratchRoot();
-    const files = installEntry(agentRoot, catalogEntry('z-image-turbo'))[0];
-    const { binding, seen } = fakeBinding();
-
-    await runtime.generateLocal({
-      binding,
-      request: runtime.readLocalRequest({ id: 'z-image-turbo', prompt: 'a red fox', seed: 11 }).request,
-      modelsRoot: modelsRootOf(agentRoot),
-    });
-
-    const root = path.dirname(files);
-    assert.deepEqual(seen.contexts, [{
-      diffusionModelPath: path.join(root, 'z_image_turbo-Q4_0.gguf'),
-      vaePath: path.join(root, 'ae.safetensors'),
-      llmPath: path.join(root, 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf'),
-    }], 'the binding\'s own option names, read from its 0.15.0 API');
-    assert.equal(seen.requests[0].loras, undefined, 'no loras are passed for a model without one');
-    assert.equal(seen.requests[0].sampleParams.sampleSteps, 8, 'the card\'s 8 NFEs');
-    assert.equal(seen.requests[0].sampleParams.guidance.txtCfg, 1, 'sd.cpp\'s --cfg-scale 1.0 for this variant');
-    assert.equal(seen.requests[0].sampleParams.sampleMethod, 'euler');
-    assert.equal(seen.requests[0].width, 1024);
-    assert.equal(seen.requests[0].height, 1024);
-  });
 
   // T29: the trigger words are prepended EXACTLY once — a prompt that already starts with them is not
   // given a second copy.
@@ -452,19 +428,10 @@ describe('the local runtime validates before it touches the binding (S12)', () =
 
     assert.equal(runtime.readLocalRequest({ id: 'sd15', prompt: 'a red fox' }).request.prompt, 'a red fox',
       'a model with no trigger leaves the prompt exactly as given');
-    assert.equal(runtime.readLocalRequest({ id: 'z-image-turbo', prompt: 'a red fox' }).request.prompt, 'a red fox',
-      'and so does the multipart entry, which states no trigger either');
   });
 
   // T34 (S34): `z-image-turbo` is the entry whose own step range and sizes differ from SD 1.5's, so
   // it is what states that the per-entry figures are read from the entry and never from a family.
-  test('the Turbo entry has its own steps and the same family sizes', () => {
-    assert.equal(runtime.readLocalRequest({ id: 'z-image-turbo', prompt: 'a red fox', steps: 8 }).ok, true);
-    assert.equal(runtime.readLocalRequest({ id: 'z-image-turbo', prompt: 'a red fox', steps: 51 }).message,
-      'The Z-Image-Turbo (GGUF Q4_0) local model takes `steps` as an integer from 1 to 50; that value was not generated.');
-    assert.equal(runtime.readLocalRequest({ id: 'z-image-turbo', prompt: 'a red fox' }).request.steps, 8,
-      'the card\'s 8 NFEs are that entry\'s default');
-  });
 });
 
 describe('the local runtime stops once and never retries (S12)', () => {

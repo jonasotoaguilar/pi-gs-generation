@@ -284,9 +284,10 @@ test('1. the entry screen offers exactly two entries; External providers opens t
   assert.equal(providerLines.length, 4 + 2, 'codex plus the three providers Pi knows, then Back and Cancel');
   assert.equal(providerLines[0], 'Codex (ChatGPT subscription) · ready · default: gpt-6-astra',
     'codex is the subscription provider, shown with its readiness and model');
-  assert.match(providerLines[1], /^OpenAI · ready · /);
-  assert.match(providerLines[2], /^Google Gemini · no key · /);
-  assert.match(providerLines[3], /^OpenRouter · no key · /);
+  assert.match(providerLines[1], /^OpenAI · ready( · default: .+)?$/);
+  assert.match(providerLines[2], /^Google Gemini · no key( · default: .+)?$/);
+  assert.equal(providerLines[3], 'OpenRouter · no key',
+    'a provider with no stored and no default model carries nothing after its readiness: P9 dropped the repeat');
   assert.equal(providerLines[providerLines.length - 2], 'Back');
   assert.equal(providerLines[providerLines.length - 1], 'Cancel');
   assert.deepEqual(
@@ -303,7 +304,7 @@ test('1. the entry screen offers exactly two entries; External providers opens t
   assert.equal(ui.selectCalls[2].options[0], 'External providers', 'Back returns to the two entries');
   assert.equal(ui.selectCalls[3].title, 'Local models');
   const localLines = ui.selectCalls[3].options.filter((line) => line.startsWith('local · '));
-  assert.equal(localLines.length, catalog.LOCAL_MODELS.length, 'every catalog entry has a row');
+  assert.equal(localLines.length, catalog.LOCAL_MODELS.filter((entry) => entry.listed !== false).length, 'every OFFERED catalog entry has a row, and a dependency does not');
   for (const line of localLines) {
     assert.match(line, /^local · .+ · (installed|not installed) · .+$/, 'each row says local and whether it is installed');
   }
@@ -438,8 +439,9 @@ test('4. the stored model is marked as current in the provider row and in its mo
     }),
   });
   const providerLine = ui.selectCalls[1].options.find((line) => line.startsWith('Codex (ChatGPT subscription)'));
-  assert.equal(providerLine, 'Codex (ChatGPT subscription) · ready · current: gpt-6-sol');
-  assert.ok(ui.selectCalls[2].options.includes('gpt-6-sol · current'), 'the model list marks the stored model');
+  assert.equal(providerLine, 'Codex (ChatGPT subscription) · ready',
+    'P9: the row no longer repeats the model in effect — the header states it');
+  assert.ok(ui.selectCalls[2].options.includes('gpt-6-sol · current'), 'the model list still marks the stored model');
 
   // A bare legacy id belongs to no provider here: guessing one would be the lie this command closes.
   const bare = fixture();
@@ -597,23 +599,23 @@ test('6. cancelling anywhere writes nothing and downloads nothing', async () => 
 test('7. the install confirmation states size, estimated RAM, format, family and licence first', async () => {
   const f = fixture();
   const ui = picker({
-    selects: ['Local models', (options) => options.find((line) => line.includes('SDXL Base 1.0'))],
+    selects: ['Local models', (options) => options.find((line) => line.includes('Stable Diffusion 1.5'))],
     confirms: [false],
   });
   await run(f, { ui, registry: registry(), catalog: catalog.LOCAL_MODELS });
 
   assert.equal(ui.confirmCalls.length, 1);
   const message = ui.confirmCalls[0].message;
-  assert.equal(ui.confirmCalls[0].title, 'Install SDXL Base 1.0?');
+  assert.equal(ui.confirmCalls[0].title, 'Install Stable Diffusion 1.5?');
   // The publisher's exact byte count, rendered: the figure a person accepts is the figure the
   // download is held to.
-  assert.equal(catalog.confirmationData(catalog.localModel('sdxl-base-1.0')).downloadBytes, 6938078334,
+  assert.equal(catalog.confirmationData(catalog.localModel('sd15')).downloadBytes, 4265146304,
     'the confirmation is built from the file\'s own byte length');
-  assert.match(message, /^Download: 6\.94 GB$/m, 'the download size');
-  assert.match(message, /^Memory: 8 GB of RAM \(estimated, not a measured minimum\)$/m, 'the memory figure, as an estimate');
+  assert.match(message, /^Download: 4\.27 GB$/m, 'the download size');
+  assert.match(message, /^Memory: \d+ GB of RAM \(estimated, not a measured minimum\)$/m, 'the memory figure, as an estimate');
   assert.match(message, /^Format: safetensors$/m);
-  assert.match(message, /^Family: stable-diffusion-xl$/m);
-  assert.match(message, /^Licence: CreativeML OpenRAIL\+\+-M$/m);
+  assert.match(message, /^Family: stable-diffusion$/m);
+  assert.match(message, /^Licence: CreativeML OpenRAIL-M$/m);
   assert.equal(/NON-COMMERCIAL/.test(message), false, 'a commercial licence is never called non-commercial');
 
   // T34: no SHIPPED entry carries a non-commercial licence any more, so the line that says so is
@@ -715,15 +717,14 @@ test('9b. every local row shows its focus before its label, in one compact line'
   await run(f, { ui, registry: registry(), catalog: catalog.LOCAL_MODELS, transport: transportWriting(4096) });
 
   const rows = ui.selectCalls[1].options.filter((line) => line.startsWith('local · '));
-  assert.equal(rows.length, catalog.LOCAL_MODELS.length);
+  assert.equal(rows.length, catalog.LOCAL_MODELS.filter((entry) => entry.listed !== false).length,
+    'one row per OFFERED entry: a dependency the catalog carries is not a row');
 
   // The focus word comes first, and it is the entry's own: no model is invented for a focus that has
   // none. T34 (S34) left `brand` with no entry at all, and `game assets` had none either, so neither
   // word appears on a row.
   assert.deepEqual(rows, [
     'local · general · Stable Diffusion 1.5 · not installed · 4.27 GB',
-    'local · general · SDXL Base 1.0 · not installed · 6.94 GB',
-    'local · general · Z-Image-Turbo (GGUF Q4_0) · not installed · 6.52 GB',
     // S9: the one entry of its own focus follows the dominant one as its own run.
     'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 170.5 MB + base 6.94 GB',
   ]);
@@ -787,14 +788,23 @@ test('9d. removing a base that an installed preset needs is refused with one fix
   fs.writeFileSync(path.join(f.modelsRoot, 'sdxl-base-1.0.safetensors'), Buffer.alloc(2048));
   fs.writeFileSync(path.join(f.modelsRoot, 'pixel-art-xl.safetensors'), Buffer.alloc(1024));
 
-  const ui = picker({
-    selects: ['Local models', (options) => options.find((line) => line.includes('SDXL Base 1.0'))],
-    confirms: [true],
-  });
+  // P3: the base is no longer a row, so the refusal is the store's own rule. The panel never offers
+  // the removal, and the store refuses it if something asks anyway.
+  const store = require('../../lib/image-generation/local/store.ts');
+  let refusal = null;
+  try {
+    store.removeModel({ root: f.modelsRoot, id: 'sdxl-base-1.0', catalog: catalog.LOCAL_MODELS });
+  } catch (error) {
+    refusal = error;
+  }
+  assert.ok(refusal, 'the store refuses removing a base an installed preset needs');
+  assert.equal(refusal.code, 'required_by');
+  assert.equal(refusal.message, 'SDXL Base 1.0 is needed by Pixel Art XL (SDXL + LoRA): remove that first.');
+  const ui = picker({ selects: ['Local models', 'Cancel'] });
   await run(f, { ui, registry: registry(), catalog: catalog.LOCAL_MODELS });
-
-  assert.deepEqual(texts(ui), ['SDXL Base 1.0 is needed by Pixel Art XL (SDXL + LoRA): remove that first.']);
-  assert.equal(ui.confirmCalls[0].title, 'Remove SDXL Base 1.0?', 'the confirmation is asked, and the store answers');
+  const rows = ui.selectCalls[1].options;
+  assert.equal(rows.some((line) => line.includes('SDXL Base')), false, 'the base is not offered as a row');
+  assert.equal(rows.some((line) => line.startsWith('local · pixel art ·')), true, 'the preset that needs it still is');
   assert.deepEqual(fs.readdirSync(f.modelsRoot).sort(), ['pixel-art-xl.safetensors', 'sdxl-base-1.0.safetensors'],
     'nothing was deleted');
 
@@ -1156,45 +1166,13 @@ test('16. d writes only the global document of a trusted project, and the header
   assert.equal(result.changed, true);
   assert.deepEqual(readBlock(f.settingsFile), { provider: 'codex' }, 'd is the global default');
   assert.equal(fs.existsSync(f.projectSettingsFile), false, 'd never writes the project document');
-  assert.match(ui.mounts[1].firstFrame, /provider: codex · global/, 'the header names the scope that supplies it');
+  assert.match(ui.mounts[1].firstFrame, /provider: codex · default/, 'the header calls the base default `default`, never `global` (L3)');
   assert.deepEqual(texts({ notifications: ui.notifications }), [
     "Image provider: codex · saved in Pi's global image settings.",
   ]);
 });
 
-test('16b. s writes only the project document, and the header names the project scope', async () => {
-  const f = fixture(true);
-  const ui = panelHost([['\r', 's'], ['\u001b']]);
-  const result = await run(f, { ui, registry: codexReady() });
 
-  assert.equal(result.changed, true);
-  assert.equal(fs.existsSync(f.settingsFile), false, 's never writes the global document');
-  assert.deepEqual(readBlock(f.projectSettingsFile), { provider: 'codex' }, 's is the project provider');
-  assert.match(ui.mounts[1].firstFrame, /provider: codex · project/, 'the project value now supplies the provider');
-  assert.deepEqual(texts({ notifications: ui.notifications }), [
-    "Image provider: codex · saved in Pi's project image settings.",
-  ]);
-});
-
-test('16c. s on an untrusted or unwritable project posts one fixed sentence and writes nothing', async () => {
-  const untrusted = fixture(false);
-  const untrustedUi = panelHost([['\r', 's'], ['\u001b']]);
-  const untrustedResult = await run(untrusted, { ui: untrustedUi, registry: codexReady() });
-  assert.equal(untrustedResult.changed, false);
-  assert.deepEqual(texts({ notifications: untrustedUi.notifications }), [PROJECT_REFUSED]);
-  assert.equal(untrustedUi.notifications[0].level, 'error');
-  assert.equal(fs.existsSync(untrusted.settingsFile), false, 'nothing is written to the global document either');
-  assert.equal(fs.existsSync(untrusted.projectSettingsFile), false);
-
-  // Trusted, but the project has no writable `.pi` directory: the same one sentence, no write.
-  const blocked = fixture(true);
-  fs.writeFileSync(path.join(blocked.project, '.pi'), 'not a directory');
-  const blockedUi = panelHost([['\r', 's'], ['\u001b']]);
-  await run(blocked, { ui: blockedUi, registry: codexReady() });
-  assert.deepEqual(texts({ notifications: blockedUi.notifications }), [PROJECT_REFUSED]);
-  assert.equal(fs.existsSync(blocked.settingsFile), false);
-  assertNoHostText(blockedUi, blocked);
-});
 
 // --- 17. the login hand-off for a provider that is not ready (S31b) -----------------------
 
@@ -1802,85 +1780,15 @@ test('20. enter on a model that is not installed confirms inside the panel, neve
 
 // --- 16d. T2 (S2, S7 — image-ux-fixes): the model lives where the provider lives ----------------
 
-test('16d. a model chosen for the project is written there, and the panel repaints at once', async () => {
-  const f = fixture(true);
-  const ui = panelHost([['\r', 's'], ['\r', '\r'], ['\u001b', '\u001b']], ['gpt-6.1-terra']);
-  const result = await run(f, {
-    ui,
-    registry: registry({
-      statuses: { 'openai-codex': { configured: true, source: 'stored' } },
-      chat: {
-        'openai-codex': [
-          { id: 'gpt-6-astra', type: 'chat' },
-          {
-            id: 'gpt-6.1-terra',
-            type: 'chat',
-            reasoning: true,
-            thinkingLevelMap: { off: null, low: 'low', medium: 'medium', high: 'high', xhigh: null },
-          },
-        ],
-      },
-    }),
-  });
-
-  assert.deepEqual(readBlock(f.projectSettingsFile), { provider: 'codex', codexModel: 'gpt-6.1-terra' },
-    'the project document holds the provider and the model chosen for it');
-  assert.equal(fs.existsSync(f.settingsFile), false, 'the global document is written nothing');
-  assert.equal(result.changed, true);
-
-  assert.equal(ui.mounts.length, 3, 'entries, the panel after s, and the panel after the model pick: never one only after closing');
-  const after = ui.mounts[2].firstFrame;
-  const header = pageRows(after);
-  assert.equal(header[1], 'provider: codex · project');
-  assert.equal(header[2], 'model: gpt-6.1-terra · project', 'the new model and its own scope, at once');
-  assert.equal(after.includes('Codex (ChatGPT subscription) · ready · current: gpt-6.1-terra'), true,
-    'the row of the provider states the model too, and no level beside it');
-  assert.deepEqual(texts({ notifications: ui.notifications }), [
-    "Image provider: codex · saved in Pi's project image settings.",
-    "Image model: codex:gpt-6.1-terra · saved in Pi's project image settings.",
-  ]);
-});
 
 // --- 16e. T2 (S2 — image-ux-fixes): the document wins over Pi's own snapshot -------------------
 
-test('16e. a project pick wins over the host settings snapshot on the very next frame', async () => {
-  const f = fixture(true);
-  // Pi's own merged view is a SNAPSHOT taken before the pick: it still names the old model, which is
-  // exactly what the host keeps answering until the panel is closed and reopened.
-  const stalePi = {
-    getSettings: () => ({ [settings.NAMESPACE]: { provider: 'codex', codexModel: 'gpt-6-astra' } }),
-  };
-  const ui = panelHost([['\r', 's'], ['\r', '\r'], ['\u001b', '\u001b']], ['gpt-6-sol']);
-  await run(f, {
-    ui,
-    pi: stalePi,
-    registry: registry({
-      statuses: { 'openai-codex': { configured: true, source: 'stored' } },
-      chat: {
-        'openai-codex': [
-          { id: 'gpt-6-astra', type: 'chat', reasoning: false },
-          { id: 'gpt-6-sol', type: 'chat', reasoning: true, thinkingLevelMap: { off: null, low: 'low', medium: 'medium', high: 'high', xhigh: null } },
-        ],
-      },
-    }),
-  });
-
-  assert.deepEqual(readBlock(f.projectSettingsFile), { provider: 'codex', codexModel: 'gpt-6-sol' },
-    'the project document holds what the pick just wrote');
-  assert.equal(ui.mounts.length, 3, 'the panel is mounted again right after the model pick');
-  const header = pageRows(ui.mounts[2].firstFrame);
-  assert.equal(header[1], 'provider: codex · project');
-  assert.equal(header[2], 'model: gpt-6-sol · project',
-    'the frame after the pick shows the model the documents hold, not the host snapshot');
-  assert.equal(ui.mounts[2].firstFrame.includes('Codex (ChatGPT subscription) · ready · current: gpt-6-sol'), true,
-    'and so does the provider row of the same frame');
-});
 
 // --- 16f. T2 (S7 — image-ux-fixes): the model half names its own scope -------------------------
 
-test('16f. the model half names the document that supplies the model actually in effect', async () => {
-  // A global structured model beside a project legacy spelling: the merged read puts the structured
-  // key in effect, so the suffix names the global document — not the one holding an older spelling.
+test('16f. the model half names the base default, and a project document is ignored for both halves', async () => {
+  // A global structured model beside a project legacy spelling: the project is not a scope any more
+  // (L3), so the base default supplies both halves and both say `default`.
   const mixed = fixture(true);
   fs.writeFileSync(mixed.settingsFile, `${JSON.stringify({ imageGeneration: { provider: 'codex', codexModel: 'gpt-6-sol' } })}\n`);
   fs.mkdirSync(path.join(mixed.project, '.pi'), { recursive: true });
@@ -1888,10 +1796,10 @@ test('16f. the model half names the document that supplies the model actually in
   const mixedUi = panelHost([['\u001b']]);
   await run(mixed, { ui: mixedUi, registry: codexReady() });
   const mixedHeader = pageRows(mixedUi.mounts[0].firstFrame);
-  assert.equal(mixedHeader[1], 'provider: codex · project', 'the project document supplies the provider');
-  assert.equal(mixedHeader[2], 'model: gpt-6-sol · global', 'and the global document supplies the model in effect');
+  assert.equal(mixedHeader[1], 'provider: codex · default', 'the base default supplies the provider');
+  assert.equal(mixedHeader[2], 'model: gpt-6-sol · default', 'and the model in effect');
 
-  // The project's own structured model does supply it, so the suffix names the project.
+  // A project document naming another model changes nothing: it is not read.
   const project = fixture(true);
   fs.writeFileSync(project.settingsFile, `${JSON.stringify({ imageGeneration: { provider: 'codex', codexModel: 'gpt-6-sol' } })}\n`);
   fs.mkdirSync(path.join(project.project, '.pi'), { recursive: true });
@@ -1899,16 +1807,8 @@ test('16f. the model half names the document that supplies the model actually in
   const projectUi = panelHost([['\u001b']]);
   await run(project, { ui: projectUi, registry: codexReady() });
   const projectHeader = pageRows(projectUi.mounts[0].firstFrame);
-  assert.equal(projectHeader[1], 'provider: codex · global', 'the global document supplies the provider here');
-  assert.equal(projectHeader[2], 'model: gpt-6.1-terra · project', 'the project document supplies the model');
-
-  // No document supplies a model, so the provider's own default carries no scope at all.
-  const none = fixture();
-  const noneUi = panelHost([['\u001b']]);
-  await run(none, { ui: noneUi, registry: codexReady() });
-  const noneHeader = pageRows(noneUi.mounts[0].firstFrame);
-  assert.equal(noneHeader[1], 'provider: codex', 'a resolved provider carries no scope');
-  assert.equal(noneHeader[2], 'model: gpt-6-astra', 'and neither does a default model no document names');
+  assert.equal(projectHeader[1], 'provider: codex · default');
+  assert.equal(projectHeader[2], 'model: gpt-6-sol · default', 'the project document does not supply a model here any more');
 });
 
 // --- 9e. S9 (image-ux-fixes): one run per focus, the dominant one first ------------------------
@@ -1921,8 +1821,37 @@ test('9e. the local list keeps every focus in one run, the dominant focus first'
   const rows = ui.selectCalls[1].options.filter((line) => line.startsWith('local · '));
   assert.deepEqual(rows, [
     'local · general · Stable Diffusion 1.5 · not installed · 4.27 GB',
-    'local · general · SDXL Base 1.0 · not installed · 6.94 GB',
-    'local · general · Z-Image-Turbo (GGUF Q4_0) · not installed · 6.52 GB',
     'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 170.5 MB + base 6.94 GB',
-  ], 'the three general models as one run, then the pixel art row, catalog order inside each run');
+  ], 'the general row first, then the pixel art row, catalog order inside each run');
+});
+
+// P1/P2/P9 — the owner's two keys: `d` is the base default, `u` is the session's own choice, `s` is
+// gone because there is no project scope any more. Read from the REAL panel: the keys are pressed on
+// the mounted component and the frame it paints is asserted.
+test('u overrides the default for this session only, d writes the base default, and s does nothing', async () => {
+  const f = fixture(true);
+  const sessionCtx = { cwd: f.project, sessionManager: { getSessionId: () => 'panel-session' } };
+  const ui = panelHost([['\r', 'u'], ['\u001b']]);
+  const result = await run(f, { ui, registry: codexReady(), ctx: sessionCtx });
+
+  assert.equal(result.changed, true, 'u is an accepted key');
+  assert.equal(fs.existsSync(f.settingsFile), false, 'u writes no settings document');
+  const sessionHeader = pageRows(ui.mounts[1].firstFrame);
+  assert.equal(sessionHeader[1], 'provider: codex · session', 'the header says the session holds it');
+  // The legend the panel paints for the two list screens: the same data the frame renders.
+  const legends = JSON.stringify(require('../../lib/image-generation/picker-view.ts').LEGENDS);
+  assert.match(legends, /d make default/, 'the legend names d as the base default');
+  assert.match(legends, /u use in session/, 'and u as the session choice');
+  assert.doesNotMatch(legends, /s project/, 'no project key is offered');
+  assert.doesNotMatch(legends, /d global/, 'and the word `global` is not what the key is called');
+
+  // The same row with `d` writes the base default instead, and the header calls it `default`.
+  const base = fixture(true);
+  const baseUi = panelHost([['\r', 'd'], ['\u001b']]);
+  // Another session: the first one's `u` override is still in force for its own id, by design.
+  const otherCtx = { cwd: base.project, sessionManager: { getSessionId: () => 'panel-session-2' } };
+  await run(base, { ui: baseUi, registry: codexReady(), ctx: otherCtx });
+  assert.deepEqual(readBlock(base.settingsFile), { provider: 'codex' }, 'd writes the base default document');
+  const baseHeader = pageRows(baseUi.mounts[1].firstFrame);
+  assert.equal(baseHeader[1], 'provider: codex · default', 'the header names it default, never global');
 });

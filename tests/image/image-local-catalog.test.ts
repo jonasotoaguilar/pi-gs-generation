@@ -195,8 +195,11 @@ describe('the local catalog (S9, S12, S25)', () => {
       'sd15',
       'sdxl-base-1.0',
       'pixel-art-xl',
-      'z-image-turbo',
-    ], 'the curated order and stable ids after T34 (S34): the two general bases, the preset on one of them, and the multipart turbo');
+    ], 'the curated order after P3: the lightest model, the base the preset needs, and the specialised preset');
+    assert.deepEqual(LOCAL_MODELS.filter((entry) => entry.listed !== false).map((entry) => entry.id), [
+      'sd15',
+      'pixel-art-xl',
+    ], 'and the list OFFERS only the lightest and the specialised one: sdxl-base is a dependency, not a row');
   });
 
   test('every entry states what S9 must show before a download', () => {
@@ -290,25 +293,6 @@ describe('the local catalog (S9, S12, S25)', () => {
       bytes: 170543052,
       sha256: '4234637cb80c998f41e348e6a6cb6bc20d8d038b2b0f256b6129b3b5e353eef7',
     }],
-    'z-image-turbo': [
-      {
-        file: 'z_image_turbo-Q4_0.gguf',
-        bytes: 3683370944,
-        sha256: '2bc57986874c84f7ec6d02d9d7070a53b0029954a0e38a6e1342eb91095572f5',
-      },
-      {
-        // The tree API says 335304388; S33's 335304384 was four bytes short, so the read figure is
-        // the one stated and this test pins the read one.
-        file: 'ae.safetensors',
-        bytes: 335304388,
-        sha256: 'afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38',
-      },
-      {
-        file: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
-        bytes: 2497281120,
-        sha256: '3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597',
-      },
-    ],
   });
 
   test('every component states the publisher\'s exact byte count and its digest', () => {
@@ -350,21 +334,14 @@ describe('the local catalog (S9, S12, S25)', () => {
     assert.equal(componentsOf(sdxl)[0].role, 'checkpoint', 'the SDXL base fills modelPath too, and is the file its preset reuses');
     assert.equal(sdxl.cpuPractical, null, 'no measured or published CPU figure for SDXL either');
 
-    // T34 (S34): the two wirings this catalog exists for are still exercised. The LoRA preset on its
-    // base checkpoint covers `loras` + `modelPath`, and the multipart entry covers the diffusion
-    // file, its VAE and its text encoder.
+    // The one wiring this catalog keeps: the LoRA preset on its base checkpoint covers
+    // `loras` + `modelPath`.
     const preset = localModel('pixel-art-xl');
     assert.equal(formatsOf(preset), 'safetensors');
     assert.equal(componentsOf(preset)[0].role, 'lora', 'a LoRA arrives as generateImage\'s `loras`, never as a context option');
     assert.deepEqual(preset.requires, ['sdxl-base-1.0'], 'and it is loaded on the base checkpoint it names');
     assert.match(preset.license, /openrail/i);
 
-    const turbo = localModel('z-image-turbo');
-    assert.equal(formatsOf(turbo), 'gguf + safetensors', 'the quantized weights are the identity, not converted ones');
-    assert.deepEqual(componentsOf(turbo).map((component) => component.role), ['diffusion', 'vae', 'llm'],
-      'a standalone diffusion file, its VAE and its text encoder, each filling its own binding option');
-    assert.match(turbo.license, /apache-2\.0/i);
-    assert.equal(turbo.cpuPractical, null, 'no published per-image CPU figure: marked, not guessed');
   });
 
   // S33a: every entry carries a focus, and the four focus values are the ones the panel can name. A
@@ -381,7 +358,6 @@ describe('the local catalog (S9, S12, S25)', () => {
         ['sd15', 'general'],
         ['sdxl-base-1.0', 'general'],
         ['pixel-art-xl', 'pixel-art'],
-        ['z-image-turbo', 'general'],
       ],
       'the two general bases, the direction preset that gives the panel its pixel art, and the multipart turbo',
     );
@@ -413,9 +389,6 @@ describe('the local catalog (S9, S12, S25)', () => {
     assert.equal(localModel('sd15').guidance, 7, 'sd.cpp\'s SD 1.5 script: cfg_scale = 7.0');
     assert.equal(localModel('sd15').sampler, 'euler_a');
     assert.equal(localModel('sdxl-base-1.0').guidance, 7, 'sd.cpp\'s SDXL script: cfg_scale = 7.0');
-    assert.equal(localModel('z-image-turbo').steps.default, 8, 'the model card: 8 NFEs');
-    assert.equal(localModel('z-image-turbo').guidance, 1, 'sd.cpp\'s Z-Image-Turbo example: --cfg-scale 1.0');
-    assert.equal(localModel('z-image-turbo').sampler, 'euler');
   });
 
   // S33b, after T34: an entry that reuses another entry's files says so, and it carries ONLY its own
@@ -429,8 +402,6 @@ describe('the local catalog (S9, S12, S25)', () => {
       [['sdxl-base-1.0.safetensors', 'sdxl-base-1.0'], ['pixel-art-xl.safetensors', 'pixel-art-xl']],
       'the base checkpoint is fetched first and reused, never duplicated',
     );
-    assert.deepEqual(componentsOf(localModel('z-image-turbo')).map((component) => component.role), ['diffusion', 'vae', 'llm']);
-    assert.deepEqual(localModel('z-image-turbo').requires, [], 'the multipart entry needs no other entry: it carries its own VAE and encoder');
   });
 
   test('marks the memory figure as an estimate, never as a measured minimum', () => {
@@ -512,14 +483,6 @@ describe('the local catalog (S9, S12, S25)', () => {
     );
   });
 
-  test('a multi-file entry states every file it fetches, and its total', () => {
-    const entry = localModel('z-image-turbo');
-    const data = confirmationData(entry);
-    assert.equal(data.downloadBytes, 3683370944 + 335304388 + 2497281120);
-    assert.deepEqual(data.pendingFiles.map((file) => file.file),
-      ['z_image_turbo-Q4_0.gguf', 'ae.safetensors', 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf']);
-    assert.equal(data.format, 'gguf + safetensors', 'both formats, deduped and in component order');
-  });
 
   // S9's confirmation renders the exact byte count the publisher states, so the figure a person
   // accepts is the figure the download is held to.
@@ -529,13 +492,15 @@ describe('the local catalog (S9, S12, S25)', () => {
     assert.equal(data.downloadSize, '6.94 GB', 'rendered from those bytes, never from a rounded figure');
   });
 
-  // T34 (S34): the list is exactly these four, every one of them focused, and nothing in it names an
-  // entry the trim dropped — a `requires` that does not resolve is a load-time TypeError, so this is
-  // that rule stated as a person reads the catalog.
-  test('the catalog is exactly four entries, each with a focus, and requires nothing that was dropped', () => {
-    const dropped = ['sd-turbo', 'flux1-schnell-q4', 'flux1-dev-q4', 'flux-2dhd-pixel-art', 'flux1-dev-lora-logo-design'];
-    assert.deepEqual(LOCAL_MODELS.map((entry) => entry.id), ['sd15', 'sdxl-base-1.0', 'pixel-art-xl', 'z-image-turbo'],
-      'exactly four entries');
+  // P3: the list carries three entries and OFFERS two of them: the lightest model and the specialised
+  // preset, with the base the preset needs kept out of the rows. Nothing names an entry that was
+  // dropped — a `requires` that does not resolve is a load-time TypeError.
+  test('the catalog is three entries, offers two, and requires nothing that was dropped', () => {
+    const dropped = ['sd-turbo', 'flux1-schnell-q4', 'flux1-dev-q4', 'flux-2dhd-pixel-art', 'flux1-dev-lora-logo-design', 'z-image-turbo'];
+    assert.deepEqual(LOCAL_MODELS.map((entry) => entry.id), ['sd15', 'sdxl-base-1.0', 'pixel-art-xl'],
+      'the catalog carries three entries');
+    assert.deepEqual(LOCAL_MODELS.filter((entry) => entry.listed !== false).map((entry) => entry.id), ['sd15', 'pixel-art-xl'],
+      'and the list offers the lightest and the specialised one');
     for (const entry of LOCAL_MODELS) {
       assert.ok(FOCUSES.includes(entry.focus), `${entry.id} states a focus`);
       assert.ok(focusLabelOf(entry).trim().length > 0, `${entry.id} has a word the row shows`);

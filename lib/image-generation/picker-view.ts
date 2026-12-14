@@ -86,7 +86,7 @@ const NO_BINDING = 'That is not an image provider this build knows, so it cannot
 const SCREENS = Object.freeze(['entry', 'external', 'local', 'confirm']);
 // Which document supplies the effective provider. `resolved` (the resolver's own
 // choice) and `none` carry no scope suffix in the header.
-const SCOPES = Object.freeze(['project', 'global', 'resolved', 'none']);
+const SCOPES = Object.freeze(['session', 'project', 'global', 'resolved', 'none']);
 
 // The footer of each screen, exactly as the legend spells it: `d` selects the GLOBAL provider and
 // `s` the PROJECT one. `priority` decides what a narrow legend drops first, and `esc` always
@@ -100,15 +100,15 @@ const LEGENDS = Object.freeze({
   external: Object.freeze([
     Object.freeze({ key: '↑↓', text: '↑↓ move', short: '↑↓', priority: 60 }),
     Object.freeze({ key: 'enter', text: 'enter model', short: 'enter', priority: 50 }),
-    Object.freeze({ key: 'd', text: 'd global', short: 'd global', priority: 40 }),
-    Object.freeze({ key: 's', text: 's project', short: 's project', priority: 30 }),
+    Object.freeze({ key: 'd', text: 'd make default', short: 'd default', priority: 40 }),
+    Object.freeze({ key: 'u', text: 'u use in session', short: 'u session', priority: 30 }),
     Object.freeze({ key: 'esc', text: 'esc back', short: 'esc back', priority: 70 }),
   ]),
   local: Object.freeze([
     Object.freeze({ key: '↑↓', text: '↑↓ move', short: '↑↓', priority: 60 }),
     Object.freeze({ key: 'enter', text: 'enter install/remove', short: 'enter', priority: 50 }),
-    Object.freeze({ key: 'd', text: 'd global', short: 'd global', priority: 40 }),
-    Object.freeze({ key: 's', text: 's project', short: 's project', priority: 30 }),
+    Object.freeze({ key: 'd', text: 'd make default', short: 'd default', priority: 40 }),
+    Object.freeze({ key: 'u', text: 'u use in session', short: 'u session', priority: 30 }),
     Object.freeze({ key: 'esc', text: 'esc back', short: 'esc back', priority: 70 }),
   ]),
   // The confirmation page offers exactly the two keys it honours.
@@ -145,8 +145,8 @@ const RAW_KEY_BYTES = Object.freeze({
   down: ['\u001b[B'],
   j: ['j'],
   k: ['k'],
-  s: ['s'],
   d: ['d'],
+  u: ['u'],
 });
 
 function measure(helpers, text) {
@@ -405,9 +405,17 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
   // provider stored for the project and a model stored globally read as exactly that; a resolved,
   // absent or unstored choice carries no suffix. Both halves are handed in by the caller from the
   // same read the tool performs.
+  // The words the header uses for a scope: the base default is called `default` (the owner's word,
+  // never `global`), the session's own choice is `session`, and everything else carries no suffix.
+  function scopeWord(scope) {
+    if (scope === 'session') return ' · session';
+    if (scope === 'global') return ' · default';
+    return '';
+  }
+
   function headerValues() {
     if (selectedProvider === '') return { provider: 'none', model: 'none' };
-    const scope = selectedScope === 'project' || selectedScope === 'global' ? ` · ${selectedScope}` : '';
+    const scope = scopeWord(selectedScope);
     if (selectedProvider.startsWith(LOCAL_SELECTION_PREFIX)) {
       // A local selection has ONE document for both halves, so both halves name that same scope.
       return {
@@ -419,7 +427,7 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
     if (entry === undefined || typeof entry.model !== 'string' || entry.model.length === 0) {
       return { provider: `${selectedProvider}${scope}`, model: 'none' };
     }
-    const modelScope = entry.modelScope === 'project' || entry.modelScope === 'global' ? ` · ${entry.modelScope}` : '';
+    const modelScope = scopeWord(entry.modelScope);
     return { provider: `${selectedProvider}${scope}`, model: `${entry.model}${modelScope}` };
   }
 
@@ -591,6 +599,35 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
   // each only when it is ready or installed. Otherwise the refusal sentence is posted through
   // `onRefuse` as a one-line notice and NOTHING changes — no effect leaves, so the caller cannot
   // write a provider it was refused.
+  // `u` — use in session: the same checks as `d`, but the choice overrides the base default for THIS
+  // session only and writes no settings document.
+  function useInSession() {
+    const row = focusedRow();
+    if (row === null) return undefined;
+    const id = state.screen === 'local' ? `${LOCAL_SELECTION_PREFIX}${row.id}` : row.id;
+    let verdict;
+    try {
+      verdict = canSelect(id);
+    } catch {
+      verdict = { ok: false, message: '' };
+    }
+    if (verdict === null || typeof verdict !== 'object' || verdict.ok !== true) {
+      const message = verdict !== null && typeof verdict === 'object' && typeof verdict.message === 'string' ? verdict.message : '';
+      if (message.length > 0 && onRefuse !== null) {
+        try {
+          onRefuse(message);
+        } catch {
+          // A notice that cannot be posted never changes the outcome.
+        }
+      }
+      requestPaint();
+      return { kind: 'refuse', id, message };
+    }
+    const effect = { kind: 'session', id, label: row.label || row.id, scope: 'session' };
+    finish(effect);
+    return effect;
+  }
+
   function makeDefault(scope) {
     const row = focusedRow();
     if (row === null) return undefined;
@@ -642,7 +679,7 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
       return undefined;
     }
     if (keyMatches(helpers, data, ['d'])) return makeDefault('global');
-    if (keyMatches(helpers, data, ['s'])) return makeDefault('project');
+    if (keyMatches(helpers, data, ['u'])) return useInSession();
     if (state.screen === 'external' && keyMatches(helpers, data, ['enter', 'return'])) {
       return enterExternal();
     }

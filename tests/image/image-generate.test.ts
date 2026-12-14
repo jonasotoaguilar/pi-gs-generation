@@ -483,47 +483,7 @@ describe('the picker, canSelect and the tool agree because they share one reader
   };
   const trustedCtx = (project, registry) => ({ ...sessionCtx(SESSION_ID, project), isProjectTrusted: () => true, modelRegistry: registry });
 
-  test('S31a: a ready project provider wins over a ready global one, and nothing is rewritten', async () => {
-    const agentRoot = scratchRoot();
-    const project = scratchRoot();
-    writeImageSettings(agentRoot, { provider: 'google', googleModel: 'gemini-2.5-flash-image' });
-    writeImageSettings(path.join(project, '.pi'), { provider: 'codex' });
-    const globalBefore = fs.readFileSync(path.join(agentRoot, 'settings.json'), 'utf8');
-    const projectBefore = fs.readFileSync(projectSettings(project), 'utf8');
-    const { tool, seen } = makeTool({ agentRoot });
-    // Both are ready, so only the scope decides.
-    const registry = statusRegistry({ 'openai-codex': { configured: true, source: 'stored' }, google: { configured: true, source: 'environment' } });
-    const result = await run(tool, { prompt: 'a red fox' }, { ctx: trustedCtx(project, registry) });
-    assert.notEqual(result.isError, true, textOf(result));
-    assert.equal(result.details.model, 'codex:gpt-6-astra', 'the project provider is the one dispatched');
-    assert.equal(seen.request, 1, 'the subscription transport ran');
-    assert.equal(fs.readFileSync(path.join(agentRoot, 'settings.json'), 'utf8'), globalBefore, 'the global document is untouched');
-    assert.equal(fs.readFileSync(projectSettings(project), 'utf8'), projectBefore, 'and so is the project one');
-  });
 
-  test('S31a: a project provider that is not ready falls back to the global one, and the project is what is repaired', async () => {
-    const agentRoot = scratchRoot();
-    const project = scratchRoot();
-    writeImageSettings(agentRoot, { provider: 'codex', codexModel: 'gpt-6.2-sol' });
-    writeImageSettings(path.join(project, '.pi'), { provider: 'openai', openaiModel: 'gpt-image-1' });
-    const globalBefore = fs.readFileSync(path.join(agentRoot, 'settings.json'), 'utf8');
-    const { tool, seen } = makeTool({ agentRoot });
-    const registry = statusRegistry({ 'openai-codex': { configured: true, source: 'stored' }, openai: { configured: false, source: 'stored' } });
-    const ctx = trustedCtx(project, registry);
-    const result = await run(tool, { prompt: 'a red fox' }, { ctx });
-    assert.notEqual(result.isError, true, textOf(result));
-    assert.equal(result.details.model, 'codex:gpt-6.2-sol', 'the global provider is what generated');
-    assert.equal(seen.request, 1, 'the subscription transport ran');
-    assert.deepEqual(readProjectBlock(project), { provider: 'codex', openaiModel: 'gpt-image-1' },
-      'the dead project value was replaced in place, and its other keys are kept');
-    assert.equal(fs.readFileSync(path.join(agentRoot, 'settings.json'), 'utf8'), globalBefore, 'the global document is byte-identical');
-
-    // The repair is one write: the next call resolves the same provider and writes nothing again.
-    const afterFirst = fs.readFileSync(projectSettings(project), 'utf8');
-    const second = await run(tool, { prompt: 'a blue fox' }, { ctx });
-    assert.notEqual(second.isError, true, textOf(second));
-    assert.equal(fs.readFileSync(projectSettings(project), 'utf8'), afterFirst, 'a call that agrees with the document writes nothing');
-  });
 
   test('S31a: with nothing in the project, a dead global value is replaced in the global document', async () => {
     const agentRoot = scratchRoot();
@@ -538,21 +498,6 @@ describe('the picker, canSelect and the tool agree because they share one reader
     assert.equal(fs.existsSync(projectSettings(project)), false, 'and no project document was created for it');
   });
 
-  test('S31a: a project document that cannot be written does not block generation', async () => {
-    const agentRoot = scratchRoot();
-    const project = scratchRoot();
-    writeImageSettings(agentRoot, { provider: 'codex' });
-    // Trusted, but the project's settings path is a directory, so the repair write cannot happen.
-    fs.mkdirSync(path.join(project, '.pi', 'settings.json'), { recursive: true });
-    const { tool, seen } = makeTool({ agentRoot });
-    const registry = statusRegistry({ 'openai-codex': { configured: true, source: 'stored' }, openai: { configured: false, source: 'stored' } });
-    const result = await run(tool, { prompt: 'a red fox' }, { ctx: trustedCtx(project, registry) });
-    assert.notEqual(result.isError, true, textOf(result));
-    assert.equal(seen.request, 1, 'the image was still generated');
-    assert.equal(result.details.model, 'codex:gpt-6-astra');
-    assert.deepEqual(storedBlock(agentRoot), { provider: 'codex' },
-      'the global document is as it was');
-  });
 
   test('a settings document that cannot be written does not block generation', async () => {
     const agentRoot = scratchRoot();
