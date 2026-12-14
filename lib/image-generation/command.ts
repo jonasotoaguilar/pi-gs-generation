@@ -73,6 +73,7 @@ const store = require('./local/store.ts');
 const selection = require('./selection.ts');
 const picker = require('./picker-view.ts');
 const { panelRowsFor, repaintOnClose } = require('../shared/panel-host.ts');
+const downloadPanel = require('../shared/download-panel.ts');
 
 // The two entries of the entry screen (spelled once in the view) and the one cancel line.
 const EXTERNAL_HEADER = picker.EXTERNAL_ENTRY;
@@ -443,7 +444,30 @@ function storeFailure(error, fallback) {
 
 // The download, with progress and ONE cancel path: Escape, consumed while the download runs and
 // released on every way out. A cancel leaves the store's own `.partial` file and installs nothing.
-// The progress the store reports goes to the mounted panel through `onProgress` — the
+// What one store progress report means to the download panel: the phase word its title carries,
+// the component label the person pressed enter on, the file when the store names one, and the bytes
+// of the whole set when the install fetches several components.
+const DOWNLOAD_PHASE_WORDS = Object.freeze({ downloading: 'Downloading', verifying: 'Verifying', publishing: 'Publishing' });
+function imageDownloadProgress(raw, label) {
+  if (!isPlainObject(raw)) return null;
+  const phase = typeof DOWNLOAD_PHASE_WORDS[raw.phase] === 'string' ? DOWNLOAD_PHASE_WORDS[raw.phase] : 'Downloading';
+  const item = typeof raw.label === 'string' && raw.label !== ''
+    ? raw.label
+    : (typeof raw.file === 'string' ? raw.file : '');
+  const components = typeof raw.components === 'number' && raw.components > 1 ? raw.components : 1;
+  const overall = components > 1 && typeof raw.overallTotalBytes === 'number' && raw.overallTotalBytes > 0;
+  const received = overall ? raw.overallReceivedBytes : raw.receivedBytes;
+  const total = overall ? raw.overallTotalBytes : raw.totalBytes;
+  return {
+    phase,
+    component: label,
+    item: item !== '' && item !== label ? item : '',
+    receivedBytes: typeof received === 'number' && Number.isFinite(received) ? received : null,
+    totalBytes: typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : null,
+  };
+}
+
+// The progress the store reports goes to the download panel through `onProgress` — the
 // command only adds the footer status line — and `onController` hands the mounted view the one way to
 // abort it, so Escape in the panel and Escape at the terminal are the same cancel.
 async function installLocal({ ui, row, root, entries, transport, onProgress, onController }) {
@@ -898,26 +922,46 @@ async function runPickerPanel({ ui, ground, settingsTarget, root, entries, trans
             // A repaint failure never breaks navigation.
           }
         },
-        install: async (rowId, onProgress, options) => {
+        install: async (rowId, options) => {
           const row = g.view.locals.find((entry) => entry.id === rowId);
           if (row === undefined) return;
-          // The panel's own confirmation page already answered the install question, so the host
-          // dialog is not drawn a second time — and never behind the panel.
-          if (await chooseLocal({
+          // S6: the download paints its OWN panel — the one frame every download of this package
+          // shows — mounted above this picker and closed when the install ends. The list frame never
+          // carries a progress row.
+          const label = isPlainObject(row.row) && typeof row.row.label === 'string' && row.row.label !== ''
+            ? row.row.label
+            : rowId;
+          const stated = isPlainObject(row.row) && isPlainObject(row.row.pending) && Number.isFinite(row.row.pending.bytes) && row.row.pending.bytes > 0
+            ? row.row.pending.bytes
+            : null;
+          const panel = downloadPanel.createDownloadPanel({
             ui,
-            row: row.row,
-            root,
-            entries,
-            transport,
-            runtimeMissing: g.runtimeMissing,
-            ensureRuntime,
-            runtimeFailure,
-            onProgress,
-            onController: (abort) => {
-              cancelLocal = abort;
-            },
-            confirmed: isPlainObject(options) && options.confirmed === true,
-          })) changed = true;
+            formatBytes: catalog.formatBytes,
+            setStatus: (text) => setStatus(ui, text),
+            initial: { phase: 'Downloading', component: label, receivedBytes: 0, totalBytes: stated },
+          });
+          try {
+            // The panel's own confirmation page already answered the install question, so the host
+            // dialog is not drawn a second time — and never behind the panel.
+            if (await chooseLocal({
+              ui,
+              row: row.row,
+              root,
+              entries,
+              transport,
+              runtimeMissing: g.runtimeMissing,
+              ensureRuntime,
+              runtimeFailure,
+              onProgress: (progress) => panel.update(imageDownloadProgress(progress, label)),
+              onController: (abort) => {
+                cancelLocal = abort;
+                panel.onCancel(abort);
+              },
+              confirmed: isPlainObject(options) && options.confirmed === true,
+            })) changed = true;
+          } finally {
+            panel.close();
+          }
         },
         cancelInstall: () => {
           const abort = cancelLocal;

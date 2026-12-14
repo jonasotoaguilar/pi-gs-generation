@@ -92,7 +92,11 @@
 
 const { WorkspaceError } = require('./errors.ts');
 const palette = require('../shared/tui-paint.ts');
+const downloadPanel = require('../shared/download-panel.ts');
 const { panelRowsFor, repaintOnClose } = require('../shared/panel-host.ts');
+// Every width this module measures on plain text is the download panel's own measure, so a row and
+// the panel frame it sits beside can never disagree.
+const { fitPlain, padPlain, plainLength } = downloadPanel;
 const { describeGpu, detectGpu } = require('../shared/gpu-detect.ts');
 const { sharedConfirmationLines } = require('./install-confirmation.ts');
 const auth = require('./auth.ts');
@@ -135,7 +139,6 @@ const RAW_KEYS = Object.freeze({
 });
 
 // The one byte the install progress overlay answers; it advertises exactly this key and no other.
-const PROGRESS_CANCEL_BYTE = '\u001b';
 
 const STATES = Object.freeze(['ready', 'no key', 'not installed', 'unconfigured']);
 // A row whose probe has not answered yet. It is the ABSENCE of a state, never a fifth one.
@@ -203,10 +206,6 @@ const ENGINE_PHASE = 'Installing the piper engine';
 // own phase word.
 const HYPERFRAMES_PHASE = 'Installing HyperFrames';
 const ENGINE_INSTALL_TIMEOUT_MS = 600000;
-const PROGRESS_BAR_WIDTH = 20;
-const BAR_FILLED = '█';
-const BAR_EMPTY = '░';
-const PROGRESS_CANCEL = 'esc cancel';
 
 // The ONE command that installs HyperFrames, as a fixed argv through the package's runner seam.
 // `npx` fetches the PINNED package into its own cache (never into this project), and the package's
@@ -494,24 +493,6 @@ function isReleaseEvent(data) {
   return [':3A', ':3B', ':3C', ':3D', ':3H', ':3F', ':3P', ':3Q', ':3S'].some((mark) => data.includes(mark));
 }
 
-// Every width below is measured on the PLAIN text a row is composed of, before any role paints it,
-// so a painted line is exactly as wide as the plain one and no escape sequence is ever counted or
-// cut in half.
-function plainLength(text) {
-  return [...String(text)].length;
-}
-
-function fitPlain(text, width) {
-  const clean = String(text).split('\n')[0] ?? '';
-  if (plainLength(clean) <= width) return clean;
-  const chars = [...clean];
-  return `${chars.slice(0, Math.max(0, width - 1)).join('')}…`;
-}
-
-function padPlain(text, width) {
-  const clipped = fitPlain(text, width);
-  return clipped + ' '.repeat(Math.max(0, width - plainLength(clipped)));
-}
 
 // A row is a list of `[role, text]` parts; a part with no role is a separator and is painted with
 // the palette's own label role, so no role is decided outside `lib/tui-paint.js`.
@@ -682,185 +663,6 @@ async function saveDefault(session, section, option, documentName) {
 function confirmationLines(confirmation) {
   if (!isPlainObject(confirmation) || !Array.isArray(confirmation.lines)) return [];
   return confirmation.lines.filter((line) => typeof line === 'string' && line.trim() !== '');
-}
-
-// The rendered monitor, and nothing else: these functions neither read the host nor write a byte, so
-// a suite asserts the lines a person would see without a terminal.
-function progressBar(percent) {
-  const bounded = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
-  const filled = Math.round((bounded / 100) * PROGRESS_BAR_WIDTH);
-  return `${BAR_FILLED.repeat(filled)}${BAR_EMPTY.repeat(PROGRESS_BAR_WIDTH - filled)}`;
-}
-
-function bytesText(bytes) {
-  return Number.isFinite(bytes) && bytes > 0 ? piperCatalog.formatBytes(bytes) : '0 B';
-}
-
-// ONE line per fact: `Downloading Piper · <item>`, then the bar with its percentage, then the bytes
-// received of the bytes pinned, then the one key. A phase that names the command it runs and has no
-// byte total of its own (an engine install, the HyperFrames one) is that phase, its command and the
-// key: three lines and no bar, because there is no denominator to divide by.
-function enginePhaseRows(view) {
-  const state = isPlainObject(view) ? view : {};
-  const command = isNonblankString(state.command) ? state.command : '';
-  const total = Number.isFinite(state.totalBytes) && state.totalBytes > 0 ? state.totalBytes : null;
-  return command !== '' && total === null;
-}
-
-function progressLines(view) {
-  const state = isPlainObject(view) ? view : {};
-  const phase = isNonblankString(state.phase) ? state.phase : 'Downloading';
-  if (enginePhaseRows(state)) {
-    return [phase, state.command, PROGRESS_CANCEL];
-  }
-  const who = [phase, isNonblankString(state.component) ? state.component : ''].filter((part) => part !== '').join(' ');
-  const rows = [isNonblankString(state.item) ? `${who} · ${state.item}` : who];
-  const total = Number.isFinite(state.totalBytes) && state.totalBytes > 0 ? state.totalBytes : null;
-  if (total !== null) {
-    const received = Number.isFinite(state.receivedBytes) && state.receivedBytes > 0 ? state.receivedBytes : 0;
-    const percent = Math.min(100, Math.max(0, Math.floor((received * 100) / total)));
-    rows.push(`${progressBar(percent)} ${percent}%`);
-    rows.push(`${bytesText(received)} of ${piperCatalog.formatBytes(total)}`);
-  }
-  rows.push(PROGRESS_CANCEL);
-  return rows;
-}
-
-// The same facts as ONE status line, for a host without the overlay seam. The
-// status key is the one the command already used.
-function progressStatus(view) {
-  const state = isPlainObject(view) ? view : {};
-  const phase = isNonblankString(state.phase) ? state.phase : 'Downloading';
-  if (enginePhaseRows(state)) return `${phase}: ${state.command}`;
-  const who = [phase, isNonblankString(state.component) ? state.component : ''].filter((part) => part !== '').join(' ');
-  return isNonblankString(state.item) ? `${who} · ${state.item}` : who;
-}
-
-// S3 — the install overlay is a PANEL, not a column of bare rows: the same border glyphs, the same
-// colour roles and the same key legend row as the pickers of this package. The facts are still the
-// ones `progressLines` states, so nothing about what an install reports changes; the frame is drawn
-// around them, and the legend replaces the loose `esc cancel` line the row list ended with.
-function framedProgressRows(view, theme, width) {
-  const state = isPlainObject(view) ? view : {};
-  const border = (text) => palette.paint(theme, 'border', text);
-  const box = Math.max(16, Number.isInteger(width) && width > 0 ? width : 60);
-  const inner = Math.max(1, box - 4);
-  const heading = isNonblankString(state.phase) ? state.phase : 'Installing';
-  const shown = fitPlain(heading, Math.max(1, inner - 8));
-  const headFill = Math.max(0, inner - plainLength(shown) - 7);
-  const rows = [
-    `${border('╭─')} ${palette.title(theme, shown)} ${border('─'.repeat(headFill))} ${palette.key(theme, 'esc')} ${border('─╮')}`,
-  ];
-
-  // The body is the same row list, painted per role, with the bar split so its filled cells carry the
-  // accent and its empty cells the dim role the other bars of this package use.
-  for (const row of progressLines(state)) {
-    if (row === PROGRESS_CANCEL) continue;
-    const plainRow = padPlain(fitPlain(row, inner), inner);
-    if (row.includes(BAR_EMPTY) || row.includes(BAR_FILLED)) {
-      const filled = row.slice(0, row.length - row.replace(new RegExp(`[${BAR_FILLED}]`, 'g'), '').length);
-      const rest = row.slice(filled.length);
-      const painted = `${palette.paint(theme, 'accent', filled)}${palette.paint(theme, 'dim', rest)}`;
-      rows.push(`${border('│')} ${painted}${' '.repeat(Math.max(0, inner - plainLength(row)))} ${border('│')}`);
-      continue;
-    }
-    const role = state.command !== undefined && row === state.command ? 'muted' : 'value';
-    rows.push(`${border('│')} ${palette.paint(theme, role, plainRow)} ${border('│')}`);
-  }
-
-  // The legend entry carries the same shape every other panel's legend does, so the palette decides
-  // its role and its compaction exactly as it does elsewhere.
-  const entries = Object.freeze([Object.freeze({ key: 'esc', text: 'esc cancel', short: 'esc cancel', priority: 80 })]);
-  const paintedLegend = palette.legendRow(theme, entries, inner, plainLength);
-  const plainLegend = palette.legendRow(null, entries, inner, plainLength);
-  rows.push(`${border('│')} ${paintedLegend}${' '.repeat(Math.max(0, inner - plainLength(plainLegend)))} ${border('│')}`);
-  rows.push(border(`╰${'─'.repeat(Math.max(0, box - 2))}╯`));
-  return rows;
-}
-
-// The overlay while an install runs. A host with `ui.custom` gets a component that paints the lines
-// above and answers escape with the caller's cancel; a host without it gets the same facts through
-// `setStatus`. Closing is idempotent, so every path can close it exactly once.
-function createInstallProgress(session, initial) {
-  const state = { phase: 'Downloading', component: '', item: '', command: '', receivedBytes: null, totalBytes: null };
-  const settings = isPlainObject(initial) ? initial : {};
-  const start = { ...settings };
-  delete start.onCancel;
-  Object.assign(state, start);
-  const onCancel = typeof settings.onCancel === 'function' ? settings.onCancel : null;
-  const overlay = !(session.ui && typeof session.ui.custom === 'function');
-  let tui = null;
-  let finish = null;
-  let closed = false;
-
-  function paint() {
-    if (overlay) {
-      setStatus(session.ui, progressStatus(state));
-      return;
-    }
-    try {
-      if (tui && typeof tui.requestRender === 'function') tui.requestRender();
-    } catch {
-      // A host that cannot repaint has already lost this frame.
-    }
-  }
-
-  function close() {
-    if (closed) return;
-    closed = true;
-    const done = finish;
-    finish = null;
-    if (done === null) return;
-    try {
-      done(null);
-    } catch {
-      // The overlay is the host's: a close that throws has already closed it.
-    }
-  }
-
-  if (!overlay) {
-    try {
-      session.ui.custom((hostTui, hostTheme, _keybindings, done) => {
-        tui = hostTui;
-        finish = repaintOnClose(hostTui, done);
-        return {
-          render(width) {
-            // The frame fits its OWN content to the width it was given (`plainLength`, never the raw
-            // string): slicing here again would count the colour codes as columns and cut the border
-            // off the right edge, which is exactly what it used to do.
-            return framedProgressRows(state, hostTheme, Number.isInteger(width) && width > 0 ? width : undefined);
-          },
-          handleInput(data) {
-            if (closed || data !== PROGRESS_CANCEL_BYTE) return;
-            if (onCancel !== null) {
-              try {
-                onCancel();
-              } catch {
-                // The cancel is best effort; the install's own refusal is what ends it.
-              }
-            }
-            close();
-          },
-          invalidate() {},
-        };
-      });
-    } catch {
-      finish = null;
-    }
-  }
-
-  paint();
-  return {
-    update(progress) {
-      if (isPlainObject(progress)) {
-        for (const key of ['phase', 'component', 'item', 'command', 'receivedBytes', 'totalBytes']) {
-          if (progress[key] !== undefined && progress[key] !== null) state[key] = progress[key];
-        }
-      }
-      paint();
-    },
-    close,
-  };
 }
 
 // `enter` on a local option that is not installed: the confirmation first (the pinned size and
@@ -1678,6 +1480,19 @@ function registerVideoGenerationCommand(pi, deps) {
     },
   });
   return true;
+}
+
+// The download panel's facts, painted with this module's own byte formatter, and the panel itself
+// under this module's own status fallback. Kept as names here because the suite reads
+// `progressLines` from this module's exports.
+const progressLines = (view) => downloadPanel.progressLines(view, piperCatalog.formatBytes);
+function createInstallProgress(session, initial) {
+  return downloadPanel.createDownloadPanel({
+    ui: session.ui,
+    initial,
+    formatBytes: piperCatalog.formatBytes,
+    setStatus: (text) => setStatus(session.ui, text),
+  });
 }
 
 module.exports = {

@@ -47,6 +47,12 @@ S11. Opening either panel (image or video) MUST NOT break the host's footer, and
     asks for the host's rows and that the close asks for the full repaint.
     the real keys, and asserts both the frame and the state that results — not just a state change.
 
+S12. EVERY download panel cancels with esc. The cancel key is resolved through the host's own
+    keybindings (`tui.select.cancel`) with the raw `esc`/`ctrl+c` bytes as fallback, and a key-release
+    event is never a cancel: comparing the raw byte alone left the video download panel stuck (owner
+    report, 15% and climbing). One download panel serves them all — the image local model and every
+    video install — so no download can drift back to painting under a list or ignoring esc.
+
 ## Tasks
 
 | ID | What | Specs |
@@ -62,6 +68,7 @@ S11. Opening either panel (image or video) MUST NOT break the host's footer, and
 | P9 | Drop `· current:`; mark the project default. | S9 |
 | P10 | Real-component verification for each. | S10 |
 | P11 | The panels keep the host footer: reserve its rows on open, full repaint on close. | S11 |
+| P12 | One download panel for every download; cancel resolved through the host keybindings. | S12 |
 
 ## Log
 
@@ -145,3 +152,59 @@ EVIDENCE, from the host's own code and allocator:
   incremental diff (`ui.requestRender()`), so the panel's cells stay on screen and the footer is not
   restored. Gentle Shell wraps every `ui.custom` close with `withOverlayRepaint`
   (`lib/overlay-repaint.ts`: `done(result)` then `tui.requestRender(true)`) for exactly this.
+
+### L5 — the owner reports S6 still open: the download block is still under the list (verbatim)
+
+```
+como hacer para volver a meter cosas que ya habiamos corredigo? [Image#4] te dije que eso era un panel aparte com oen video y lo dejas abajo denuevo
+```
+
+The screenshot shows the image local list with the progress block (`↓ SDXL Base 1.0 · 73.1 MB of
+7.11 GB · 1%`, the `1%` bar and `esc cancel`) painted INSIDE the same frame, under the two rows.
+
+EVIDENCE — S6 never had code, so it is not a revert:
+
+- `git log --all -S progressBlock -- lib/image-generation/picker-view.ts` answers only 50fa640
+  ("feat: image and video generation, without a host plugin"): the block has been inline under the
+  list since the first commit and no later commit changed it.
+- `git log --all -S createInstallProgress -- lib/image-generation/` is empty: the image side never
+  mounted a second panel. The video side does — `createInstallProgress` in
+  `lib/video-generation/command.ts` (~780-840) mounts its own `ui.custom` panel and paints
+  `framedProgressRows`.
+- What does exist is the spec itself (S6, verbatim owner words in L1) and the video implementation
+  to mirror. P6 is therefore open work, not a regression to restore.
+
+HOW TO RESTORE WORK THAT DID EXIST (the general answer to the question): find the commit that
+carried it (`git log -S "<symbol>" -- <path>` or `git log --oneline -- <path>`), then
+`git revert <sha>` when a later commit removed it, `git checkout <sha> -- <path>` for a file, or
+`git cherry-pick <sha>` for a commit that never landed on this branch. Here the spec outlived the
+code only in the document, so the answer is to implement it.
+
+The panel this task adds is a panel like the other two and inherits S11: it takes the host chrome
+reserve (`panelRowsFor`) for its row budget and closes through `repaintOnClose`.
+
+### L6 — the owner reports the image download is still painted under the list (verbatim)
+
+```
+como hacer para volver a meter cosas que ya habiamos corredigo? [Image#4] te dije que eso era un panel aparte com oen video y lo dejas abajo denuevo
+```
+```
+[Image#6] asi deberia ser, como en panel video, para toda descarga es asi
+```
+
+### L7 — the owner reports esc does not cancel the video download (verbatim)
+
+```
+[Image#7] hablando de video, no me funciona esc, no me deja cancelar, nose si es porque cambie de panel, saque focus o que, pero es otro bug, pued eestar en los demas igual
+```
+
+EVIDENCE:
+
+- The download panel's `handleInput` compared the raw byte (`data !== '\u001b'`), so a terminal that
+  delivers escape as a keybinding sequence (CSI-u, `\u001b[27u`) never matched; every picker
+  resolves its keys through the host's keybindings instead.
+- One shared module, `lib/shared/download-panel.ts`, now owns the frame, the facts, the cancel key
+  and the close (`repaintOnClose`). Image mounts it for a local model install; video keeps it for
+  every install; the image picker no longer paints any progress row.
+- S6 was never implemented in code: `git log --all -S progressBlock` answers only the first commit
+  (50fa640), and the image side never mounted a second panel.
