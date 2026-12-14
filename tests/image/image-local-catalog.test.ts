@@ -1103,3 +1103,34 @@ describe('the local store (S9, S33b)', () => {
     assert.deepEqual(fs.readdirSync(root), []);
   });
 });
+
+// P3 follow-up — the pixel-art install failed with "The download did not finish" because the store
+// asked the transport for the BASE file naming the PRESET as its owner, and the transport looks the
+// file up in the entry the id names. The plan must name each component's own owner.
+test('a preset\'s install plan asks for each file under the entry that owns it', async () => {
+  const { installModel } = require('../../lib/image-generation/local/store.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'odd-pixel-plan-'));
+  const asked = [];
+  const transport = async (request) => {
+    asked.push({ id: request.id, file: request.file });
+    // A SPARSE file of the declared size: the store's size check is satisfied without writing
+    // seven gigabytes of zeroes (the digest check after it is not what this case is about).
+    const entry = localModel(request.id);
+    const component = entry.components.find((item) => item.file === request.file);
+    const handle = fs.openSync(request.partial, 'w');
+    fs.ftruncateSync(handle, component.downloadBytes);
+    fs.closeSync(handle);
+    return { bytes: component.downloadBytes };
+  };
+  try {
+    await installModel({ root: dir, id: 'pixel-art-xl', catalog: LOCAL_MODELS, transport, onProgress: () => {} }).catch(() => {});
+  } finally {
+    // Whatever the digest step says, the requests made are what this check is about.
+  }
+  const base = asked.find((request) => request.file === 'sdxl-base-1.0.safetensors');
+  assert.ok(base, 'the base is in the plan');
+  assert.equal(base.id, 'sdxl-base-1.0', 'and it is asked under its OWN owner, not the preset that requires it');
+  const lora = asked.find((request) => request.file === 'pixel-art-xl.safetensors');
+  if (lora) assert.equal(lora.id, 'pixel-art-xl', 'the preset file is asked under the preset');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

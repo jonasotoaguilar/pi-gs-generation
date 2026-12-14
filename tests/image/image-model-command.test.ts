@@ -1838,6 +1838,8 @@ test('u overrides the default for this session only, d writes the base default, 
   assert.equal(fs.existsSync(f.settingsFile), false, 'u writes no settings document');
   const sessionHeader = pageRows(ui.mounts[1].firstFrame);
   assert.equal(sessionHeader[1], 'provider: codex · session', 'the header says the session holds it');
+  assert.match(String(ui.mounts[1].firstFrame), /Codex \(ChatGPT subscription\)/,
+    'and the panel stays on the screen the person was in: the providers list, not another panel');
   // The legend the panel paints for the two list screens: the same data the frame renders.
   const legends = JSON.stringify(require('../../lib/image-generation/picker-view.ts').LEGENDS);
   assert.match(legends, /d make default/, 'the legend names d as the base default');

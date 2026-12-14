@@ -623,7 +623,7 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
       requestPaint();
       return { kind: 'refuse', id, message };
     }
-    const effect = { kind: 'session', id, label: row.label || row.id, scope: 'session' };
+    const effect = { kind: 'session', id, label: row.label || row.id, scope: 'session', screen: state.screen };
     finish(effect);
     return effect;
   }
@@ -652,7 +652,7 @@ function createImagePickerView(options: ImagePickerViewOptions = {}) {
       requestPaint();
       return { kind: 'refuse', id, message };
     }
-    const effect = { kind: 'default', id, label: row.label || row.id, scope };
+    const effect = { kind: 'default', id, label: row.label || row.id, scope, screen: state.screen };
     finish(effect);
     return effect;
   }
