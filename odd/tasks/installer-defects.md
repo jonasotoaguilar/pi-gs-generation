@@ -269,3 +269,20 @@ Measured with the real thing, not with stubs: real network for installs, and Pi'
 
 What this does NOT prove: the HyperFrames RENDER path end to end (no composition was rendered here),
 and the owner's live Pi case where the registry answers without the login being marked as OAuth.
+
+### L9 — the two generation routes, generated for real
+
+Not stubs, not assertions about intent: an actual image from each route, on the owner's machine, with
+Pi's own `ModelRuntime`/`ModelRegistry` over the real credentials.
+
+| Route | Model | Result | Time |
+| --- | --- | --- | --- |
+| ChatGPT subscription | `codex:gpt-6.1-terra` | PNG 1536×1024, 537 927 bytes (`/tmp/gen-proof/`) | 13 s |
+| Local | `local:sd15` | PNG 512×512, 289 999 bytes (`/tmp/gen-local/`) | 12 s |
+
+The local route was verified end to end too: `sd15` downloaded (4 265 146 304 bytes, checked by
+`hash` against the catalog), stored at `<agentDir>/image-models/sd15.safetensors`, and then generated
+with the runtime that `ensureRuntime()` reports ready.
+
+So the answer to "was the codex provider fixed" is a produced image, and the answer to "was a local
+model tried" is the same. Still not verified: the HyperFrames RENDER path (no composition rendered).
