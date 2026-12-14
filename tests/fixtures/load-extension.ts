@@ -18,7 +18,7 @@ const { pathToFileURL } = require('node:url');
 // The generation code writes its settings and its generated files under Pi's agent directory, so no
 // suite may reach the developer's real one. Every process that loads this fixture gets a scratch one,
 // removed when it exits; a suite that needs its own sets `PI_CODING_AGENT_DIR` itself.
-const scratchPi = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-gs-generation-fixture-'));
+const scratchPi = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-studio-generation-fixture-'));
 process.env.PI_CODING_AGENT_DIR = path.join(scratchPi, 'agent');
 fs.mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
 process.on('exit', () => {
@@ -92,7 +92,7 @@ async function loadExtension(pi: any, options: { libDir?: string; entries?: stri
   const libDir = typeof opts.libDir === 'string' ? opts.libDir : LIB_DIR;
   const entries = Array.isArray(opts.entries) ? opts.entries : entryPoints();
   process.env.GENTLE_WORKTREE_LIB_DIR = libDir;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-gs-generation-ext-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-studio-generation-ext-'));
   try {
     const commands = new Map();
     const tools = new Map();
