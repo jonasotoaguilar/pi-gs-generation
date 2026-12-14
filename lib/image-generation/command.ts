@@ -290,10 +290,10 @@ function modelScopeOf(documents, entry, model) {
 // — the stored one when this provider has one, else this provider's own default.
 function providerRowLine(entry, block) {
   const current = storedModelFor(entry, block);
-  let modelText = 'no model';
-  if (current !== '') modelText = `current: ${current}`;
-  else if (entry.defaultModel !== '') modelText = `default: ${entry.defaultModel}`;
-  return `${entry.label} · ${entry.statusLabel} · ${modelText}`;
+  // The header already names the model in effect (P9), so the row does not repeat it. `default:` is
+  // the PROVIDER's own default model, which is different information.
+  const modelText = current === '' && entry.defaultModel !== '' ? `default: ${entry.defaultModel}` : '';
+  return modelText === '' ? `${entry.label} · ${entry.statusLabel}` : `${entry.label} · ${entry.statusLabel} · ${modelText}`;
 }
 
 function modelOptionLine(model, currentModel, defaultModel) {
@@ -762,13 +762,15 @@ function pickerGround({ pi, ctx, env, fsOptions, registry, root, entries, bindin
   // two stored values can be the same id and still belong to different scopes.
   const documents = settings.documentSources({ ctx, env, ...fsOptions });
   let sources = {
-    project: settings.selectedProvider(documents.project),
+    // The two scopes of L3: the session's own choice and the base default. A project document is not
+    // read here, so the header can never credit it with a value.
+    session: settings.sessionProvider(ctx),
     global: settings.selectedProvider(documents.global),
   };
   // A host that resolved the block itself (`pi.getSettings()`) and whose documents hold nothing still
-  // has one stored selection, and it is the global scope's.
-  if (sources.project === '' && sources.global === '') {
-    sources = { project: '', global: settings.selectedProvider(stored) };
+  // has one stored selection, and it is the base default's.
+  if (sources.session === '' && sources.global === '') {
+    sources = { session: '', global: settings.selectedProvider(stored) };
   }
   const externals = externalEntries({ registry, ctx });
   const locals = localRows({ root, entries });
@@ -779,7 +781,7 @@ function pickerGround({ pi, ctx, env, fsOptions, registry, root, entries, bindin
       .map((row) => ({ id: row.id, label: row.label })),
   };
   const resolved = selection.resolveSelection({
-    storedProject: sources.project,
+    storedSession: sources.session,
     storedGlobal: sources.global,
     externals: selection.externalReadiness(registry),
     locals: selectionLocals,
@@ -864,10 +866,11 @@ function localRoot(env) {
 // A local row's install runs through the view's own `install` seam, so the panel the person
 // is looking at draws the download block while it happens; when it ends the view settles with
 // `refresh` and this loop mounts it again with the ground read fresh and the row telling the truth.
-async function runPickerPanel({ ui, ground, settingsTarget, root, entries, transport, helpers, ensureRuntime, runtimeFailure, submitEditor }) {
+async function runPickerPanel({ ui, ground, settingsTarget, root, entries, transport, helpers, ensureRuntime, runtimeFailure, submitEditor, ctx }) {
   let changed = false;
   let localUnreadableNotified = false;
   let screen = 'entry';
+  const sessionCtx = ctx;
   for (;;) {
     const g = pickerGround(ground());
     if (g.locals.unreadable && !localUnreadableNotified) {
@@ -950,6 +953,9 @@ async function runPickerPanel({ ui, ground, settingsTarget, root, entries, trans
         })) changed = true;
       } else if (effect.kind === 'default') {
         if (selectProvider({ ui, id: effect.id, scope: effect.scope, settingsTarget, canSelect: g.canSelect })) changed = true;
+      } else if (effect.kind === 'session') {
+        // `u`: no document is touched; the choice lives for this session and the panel repaints from it.
+        if (settings.setSessionProvider(sessionCtx, effect.id)) changed = true;
       }
       continue;
     }
@@ -1114,6 +1120,7 @@ async function runImageModelCommand(options: ImageModelCommandOptions = {}) {
       ensureRuntime,
       runtimeFailure,
       submitEditor,
+      ctx,
     })
     : await runSelectPicker({ ui, ground, settingsTarget, root, entries, transport, ensureRuntime, runtimeFailure, submitEditor });
   return { ok: true, cancelled: flow.cancelled === true, changed: flow.changed === true };

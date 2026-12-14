@@ -991,13 +991,13 @@ function selectProvider({ settings, ctx, env, localBinding }): SelectedRoute | T
   }
   // The two scopes are resolved from the documents that hold them, not from the merged block,
   // because the merge already decided which one wins and cannot say which document to repair.
-  let sources = { project: "", global: typeof store.selectedProvider === "function" ? store.selectedProvider(block) : "" };
+  let sources = { session: "", global: typeof store.selectedProvider === "function" ? store.selectedProvider(block) : "" };
   if (typeof store.providerSources === "function") {
     try {
       const read = store.providerSources({ ctx, env });
       if (read !== null && typeof read === "object") {
         sources = {
-          project: typeof read.project === "string" ? read.project : "",
+          session: typeof read.session === "string" ? read.session : "",
           global: typeof read.global === "string" ? read.global : "",
         };
       }
@@ -1008,12 +1008,12 @@ function selectProvider({ settings, ctx, env, localBinding }): SelectedRoute | T
   // A host that resolved the block itself (`pi.getSettings()`) and whose documents hold nothing: the
   // merged value it answered is still the stored selection, and the global document is where a
   // replacement for it belongs.
-  if (sources.project === "" && sources.global === "" && typeof store.selectedProvider === "function") {
-    sources = { project: "", global: store.selectedProvider(block) };
+  if (sources.session === "" && sources.global === "" && typeof store.selectedProvider === "function") {
+    sources = { session: "", global: store.selectedProvider(block) };
   }
   const registry = registryFor(settings, ctx);
   const resolved = selection.resolveSelection({
-    storedProject: sources.project,
+    storedSession: sources.session,
     storedGlobal: sources.global,
     externals: selection.externalReadiness(registry),
     locals: localCandidates({ binding: localBinding, env, modelsRoot: settings.modelsRoot }),

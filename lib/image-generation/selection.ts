@@ -102,30 +102,32 @@ function normalise(stored: unknown) {
 // The four inputs the caller reads: the two documents' stored providers, and the two readiness
 // tables this build can see. Each is checked before it is trusted.
 interface SelectionInputs {
-  storedProject?: any;
+  storedSession?: any;
   storedGlobal?: any;
   externals?: any;
   locals?: any;
 }
 
-function resolveSelection({ storedProject, storedGlobal, externals, locals }: SelectionInputs = {}) {
+function resolveSelection({ storedSession, storedGlobal, externals, locals }: SelectionInputs = {}) {
   const ready = readyProviders(externals);
   const installed = installedEntries(locals).map((entry) => entry.id);
-  const project = normalise(storedProject);
+  const session = normalise(storedSession);
   const global = normalise(storedGlobal);
   const usable = (provider: string) => {
     if (ready.has(provider)) return true;
     const id = localIdOf(provider);
     return id !== '' && installed.includes(id);
   };
-  if (project !== '' && usable(project)) return { provider: project, scope: 'project', changed: false, writeTo: '' };
+  // TWO scopes, as the owner settled it (odd/tasks/panel-defects.md L3): the session's own choice
+  // (`u`) wins and lives for that session only; then the base default (`d`). A project document is
+  // not a scope and is never read for the selection.
+  if (session !== '' && usable(session)) return { provider: session, scope: 'session', changed: false, writeTo: '' };
   if (global !== '' && usable(global)) {
-    // The project held a value that is no longer usable: it is the document the caller replaces.
-    return { provider: global, scope: 'global', changed: project !== '', writeTo: project !== '' ? 'project' : '' };
+    return { provider: global, scope: 'global', changed: false, writeTo: '' };
   }
   // Either nothing was stored or neither stored value can generate; the replacement goes to the
   // document that held the dead value, and to the global one when neither held one.
-  const target = project !== '' ? 'project' : 'global';
+  const target = 'global';
   for (const id of EXTERNAL_ORDER) {
     if (ready.has(id)) return { provider: id, scope: 'resolved', changed: true, writeTo: target };
   }

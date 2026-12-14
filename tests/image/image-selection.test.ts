@@ -42,18 +42,6 @@ const installed = (...ids) => ({ binding: true, installed: ids.map((id) => ({ id
 
 const nothingStored = { storedProject: '', storedGlobal: '' };
 
-test('the project provider wins over the global one while both are ready, and nothing is persisted', () => {
-  assert.deepEqual(
-    selection.resolveSelection({
-      storedProject: 'google',
-      storedGlobal: 'codex',
-      externals: [ready('codex'), ready('google')],
-      locals: nothing,
-    }),
-    { provider: 'google', scope: 'project', changed: false, writeTo: '' },
-    'the project value decides, and carries the scope the header prints',
-  );
-});
 
 test('a global value is kept only while the project holds none, and never taken over by a better-ranked provider', () => {
   assert.deepEqual(
@@ -70,18 +58,6 @@ test('a global value is kept only while the project holds none, and never taken 
     'an installed local model stored globally is kept too');
 });
 
-test('a project provider that stopped being ready falls back to the global one, and the project is what gets repaired', () => {
-  assert.deepEqual(
-    selection.resolveSelection({ storedProject: 'openai', storedGlobal: 'google', externals: [ready('codex'), ready('google')], locals: nothing }),
-    { provider: 'google', scope: 'global', changed: true, writeTo: 'project' },
-    'the dead project value is replaced in the project document, not the global one',
-  );
-  assert.deepEqual(
-    selection.resolveSelection({ storedProject: 'local:sd15', storedGlobal: 'codex', externals: [ready('codex')], locals: { binding: false, installed: [{ id: 'sd15', label: 'Stable Diffusion 1.5' }] } }),
-    { provider: 'codex', scope: 'global', changed: true, writeTo: 'project' },
-    'a local model is only kept while the runtime binding is present',
-  );
-});
 
 test('a dead global value with no project value is replaced in the global document', () => {
   assert.deepEqual(
@@ -90,28 +66,6 @@ test('a dead global value with no project value is replaced in the global docume
   );
 });
 
-test('with neither stored value usable the resolver picks, in roster order, and repairs the dead scope', () => {
-  assert.deepEqual(
-    selection.resolveSelection({ ...nothingStored, externals: [ready('openrouter'), ready('google'), ready('codex')], locals: nothing }),
-    { provider: 'codex', scope: 'resolved', changed: true, writeTo: 'global' },
-    'nothing stored: the resolved choice goes to the global document',
-  );
-  assert.deepEqual(
-    selection.resolveSelection({ storedProject: 'openai', storedGlobal: 'google', externals: [ready('openrouter')], locals: nothing }),
-    { provider: 'openrouter', scope: 'resolved', changed: true, writeTo: 'project' },
-    'both stored values are dead: the project held one, so the project is repaired',
-  );
-  assert.deepEqual(
-    selection.resolveSelection({ ...nothingStored, externals: [], locals: installed('sd-turbo', 'sd15') }),
-    { provider: 'local:sd-turbo', scope: 'resolved', changed: true, writeTo: 'global' },
-    'catalog order, as the store lists them',
-  );
-  assert.deepEqual(
-    selection.resolveSelection({ ...nothingStored, externals: [], locals: { binding: false, installed: [{ id: 'sd15', label: 'Stable Diffusion 1.5' }] } }),
-    { provider: '', scope: 'none', changed: false, writeTo: '' },
-    'an installed model the build cannot run is not a candidate',
-  );
-});
 
 test('nothing ready resolves to nothing, and nothing is persisted', () => {
   const cases = [
@@ -347,34 +301,30 @@ test('S7: modelSource names the document that supplies the model in effect', () 
 
 // --- where a key came from, and where a replacement goes (S31a) ---------------------------
 
-test('providerSources names the document each stored provider came from, and the merged read keeps its shape', () => {
+test('providerSources answers the session override and the base default, and reads no project document', () => {
   const root = scratchDir();
   const agent = path.join(root, 'agent');
   const project = path.join(root, 'project');
   fs.mkdirSync(path.join(project, '.pi'), { recursive: true });
   fs.mkdirSync(agent, { recursive: true });
   fs.writeFileSync(path.join(agent, 'settings.json'), '{"imageGeneration":{"provider":"codex"}}\n');
+  // A project document exists from an older picker; it is NOT a scope any more (L3).
   fs.writeFileSync(path.join(project, '.pi', 'settings.json'), '{"imageGeneration":{"provider":"google"}}\n');
   const env = { PI_CODING_AGENT_DIR: agent };
-  const trusted = { cwd: project, isProjectTrusted: () => true };
-  const untrusted = { cwd: project, isProjectTrusted: () => false };
+  const ctx = { cwd: project, isProjectTrusted: () => true, sessionManager: { getSessionId: () => 'probe-session' } };
 
-  assert.deepEqual(settings.providerSources({ ctx: trusted, env }), { project: 'google', global: 'codex' },
-    'each document answers for itself, project first in the picture but both reported');
-  assert.deepEqual(settings.providerSources({ ctx: untrusted, env }), { project: '', global: 'codex' },
-    'an untrusted project document is never read');
-  assert.deepEqual(settings.readImageSettings({ ctx: trusted, env }), { provider: 'google' },
-    'the merged read keeps the single-block shape its other callers use');
-
-  fs.writeFileSync(path.join(project, '.pi', 'settings.json'), '{"imageGeneration":{"provider":7}}\n');
-  assert.deepEqual(settings.providerSources({ ctx: trusted, env }), { project: '', global: 'codex' },
-    'an invalid stored value is not a source');
-  fs.writeFileSync(path.join(project, '.pi', 'settings.json'), '{not json\n');
-  assert.deepEqual(settings.providerSources({ ctx: trusted, env }), { project: '', global: 'codex' },
-    'and a document that cannot be read is total, never a throw');
+  assert.deepEqual(settings.providerSources({ ctx, env }), { session: '', global: 'codex' },
+    'the base default is read from the global document and a project document is not a scope');
+  settings.setSessionProvider(ctx, 'openai');
+  assert.deepEqual(settings.providerSources({ ctx, env }), { session: 'openai', global: 'codex' },
+    'and the session override answers beside it');
+  assert.equal(settings.sessionProvider(ctx), 'openai', 'for the same session only');
+  assert.equal(settings.sessionProvider({ sessionManager: { getSessionId: () => 'other' } }), '', 'another session sees nothing');
+  settings.clearSessionProvider(ctx);
+  assert.deepEqual(settings.providerSources({ ctx, env }), { session: '', global: 'codex' }, 'and clearing it restores the base');
 });
 
-test('a replacement is spliced into the document that held the dead value, and only there', () => {
+test('a dead base default is replaced in the global document, and no project document is touched', () => {
   const root = scratchDir();
   const agent = path.join(root, 'agent');
   const project = path.join(root, 'project');
@@ -384,38 +334,18 @@ test('a replacement is spliced into the document that held the dead value, and o
   fs.writeFileSync(path.join(project, '.pi', 'settings.json'), '{"imageGeneration":{"provider":"openai","openaiModel":"gpt-image-1"}}\n');
   const env = { PI_CODING_AGENT_DIR: agent };
   const ctx = { cwd: project, isProjectTrusted: () => true };
-  const globalBefore = fs.readFileSync(path.join(agent, 'settings.json'), 'utf8');
+  const projectBefore = fs.readFileSync(path.join(project, '.pi', 'settings.json'), 'utf8');
 
   const sources = settings.providerSources({ ctx, env });
   const resolved = selection.resolveSelection({
-    storedProject: sources.project,
     storedGlobal: sources.global,
-    externals: [ready('codex'), ready('google')],
+    externals: [ready('codex')],
     locals: nothing,
   });
-  assert.deepEqual(resolved, { provider: 'google', scope: 'global', changed: true, writeTo: 'project' });
-
-  settings.writeImageSetting({ document: resolved.writeTo, key: 'provider', value: resolved.provider, ctx, env });
-  assert.deepEqual(settings.providerSources({ ctx, env }), { project: 'google', global: 'google' });
-  assert.equal(
-    fs.readFileSync(path.join(agent, 'settings.json'), 'utf8'),
-    globalBefore,
-    'the global document is byte-identical: the dead value was the project\'s to repair',
-  );
-  assert.deepEqual(
-    JSON.parse(fs.readFileSync(path.join(project, '.pi', 'settings.json'), 'utf8')).imageGeneration,
-    { provider: 'google', openaiModel: 'gpt-image-1' },
-    'the project keeps everything else and only its provider changed',
-  );
-
-  // The repaired scope now wins, so a second call resolves the same provider and writes nothing.
-  const again = selection.resolveSelection({
-    storedProject: settings.providerSources({ ctx, env }).project,
-    storedGlobal: settings.providerSources({ ctx, env }).global,
-    externals: [ready('codex'), ready('google')],
-    locals: nothing,
-  });
-  assert.deepEqual(again, { provider: 'google', scope: 'project', changed: false, writeTo: '' });
+  assert.equal(resolved.provider, 'codex', 'the dead base default is replaced by the first ready provider');
+  assert.equal(resolved.writeTo, 'global', 'and the replacement goes to the base default document');
+  assert.equal(fs.readFileSync(path.join(project, '.pi', 'settings.json'), 'utf8'), projectBefore,
+    'the project document is left exactly as it was: it is not a scope any more');
 });
 
 // --- what the tool does with the resolution -----------------------------------------------
