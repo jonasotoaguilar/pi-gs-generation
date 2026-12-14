@@ -1076,7 +1076,7 @@ function panelHost(script, answers?) {
 
 test('14. a host with ctx.ui.custom mounts the T27 panel: two entries, d writes the provider, esc closes', async () => {
   const f = fixture();
-  const ui = panelHost([['\r', 'd'], ['\u001b']]);
+  const ui = panelHost([['\r', 'd'], ['\u001b', '\u001b']]);
   const result = await run(f, {
     ui,
     registry: registry({
@@ -1160,7 +1160,7 @@ function codexReady() {
 
 test('16. d writes only the global document of a trusted project, and the header names the global scope', async () => {
   const f = fixture(true);
-  const ui = panelHost([['\r', 'd'], ['\u001b']]);
+  const ui = panelHost([['\r', 'd'], ['\u001b', '\u001b']]);
   const result = await run(f, { ui, registry: codexReady() });
 
   assert.equal(result.changed, true);
@@ -1831,7 +1831,7 @@ test('9e. the local list keeps every focus in one run, the dominant focus first'
 test('u overrides the default for this session only, d writes the base default, and s does nothing', async () => {
   const f = fixture(true);
   const sessionCtx = { cwd: f.project, sessionManager: { getSessionId: () => 'panel-session' } };
-  const ui = panelHost([['\r', 'u'], ['\u001b']]);
+  const ui = panelHost([['\r', 'u'], ['\u001b', '\u001b']]);
   const result = await run(f, { ui, registry: codexReady(), ctx: sessionCtx });
 
   assert.equal(result.changed, true, 'u is an accepted key');
@@ -1849,7 +1849,7 @@ test('u overrides the default for this session only, d writes the base default, 
 
   // The same row with `d` writes the base default instead, and the header calls it `default`.
   const base = fixture(true);
-  const baseUi = panelHost([['\r', 'd'], ['\u001b']]);
+  const baseUi = panelHost([['\r', 'd'], ['\u001b', '\u001b']]);
   // Another session: the first one's `u` override is still in force for its own id, by design.
   const otherCtx = { cwd: base.project, sessionManager: { getSessionId: () => 'panel-session-2' } };
   await run(base, { ui: baseUi, registry: codexReady(), ctx: otherCtx });
