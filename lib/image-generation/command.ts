@@ -941,6 +941,8 @@ async function runPickerPanel({ ui, ground, settingsTarget, root, entries, trans
       // A local row's install ran in place, so the panel comes back on the screen the
       // person was in, with the ground read fresh and the row's new state.
       else if (effect.kind === 'refresh' && effect.screen === 'local') screen = 'local';
+      // `d` and `u` are taken IN PLACE: the panel returns to the screen it was on, never to another.
+      if (typeof effect.screen === 'string') screen = effect.screen;
       if (effect.kind === 'model') {
         const row = g.view.externals.find((entry) => entry.id === effect.id);
         // The model is written to the document the provider selection lives in.

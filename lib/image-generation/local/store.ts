@@ -366,7 +366,10 @@ async function installModel(options) {
     let declared = null;
     try {
       await transport({
-        id: entry.id,
+        // The OWNER of this component, not the entry being installed: a preset's plan carries its
+        // base's files, and the transport looks the file up in the entry the id names. Naming the
+        // preset made every dependency download an `unknown_component`.
+        id: item.owner.id,
         file: item.component.file,
         source: item.component.source,
         target: item.partial,
