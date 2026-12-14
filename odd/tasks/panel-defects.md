@@ -35,6 +35,16 @@ S9. The `· current: <model>` suffix on a provider row is gone: the header alrea
     says global.
 
 S10. Each of these is fixed with a check that renders the REAL component at 80 and 120 columns, presses
+
+S11. Opening either panel (image or video) MUST NOT break the host's footer, and closing it MUST
+    restore the screen. The panel lives in Pi's input slot inside the host dock
+    (`chat-viewport.js`: pendingMessages, status, widgets, editor, widgets, footer), allocated exactly
+    `terminal.rows`; a panel asking for the whole terminal shrinks the footer to zero rows, and Pi
+    restores the editor after a close with an incremental diff render, so the panel's cells survive.
+    The panel therefore reserves the host's two rows (footer + transcript minimum) and its close
+    forces ONE full repaint (`tui.requestRender(true)`), the way Gentle Shell's `withOverlayRepaint`
+    does. A check renders the real component at short and tall terminals and asserts the panel never
+    asks for the host's rows and that the close asks for the full repaint.
     the real keys, and asserts both the frame and the state that results — not just a state change.
 
 ## Tasks
@@ -51,6 +61,7 @@ S10. Each of these is fixed with a check that renders the REAL component at 80 a
 | P8 | Frame and focus update at once when a default changes. | S8 |
 | P9 | Drop `· current:`; mark the project default. | S9 |
 | P10 | Real-component verification for each. | S10 |
+| P11 | The panels keep the host footer: reserve its rows on open, full repaint on close. | S11 |
 
 ## Log
 
@@ -106,3 +117,31 @@ THE MODEL, as decided: TWO scopes and no more.
 
 So S1/S2/S9 are rewritten by this entry: S2's texts are `d make default` and `u use in session`, S1 is
 "`s` is gone; there is no project default to set", and S9's project marker is gone with the scope.
+
+### L4 — the owner reports the panels break the host footer (verbatim)
+
+```
+[Image#1] los panels sigue bugs quedaron peor, al abrirlo rompe el fotter base de la tui [Image#2] [Image#3] los esta pintando mal o no restaura
+```
+```
+con ambos panels pasa
+```
+```
+/home/jona/dev/upstream/gentle-shell tienes ejemplos de panels inferiores en gentle shell, igual el fotter ese de ahi, pero es un bug que podria afectar a cualquier footeer
+```
+
+EVIDENCE, from the host's own code and allocator:
+
+- Both panels mount through `ctx.ui.custom(factory)` with NO options object, so Pi puts them in the
+  input slot (`interactive-mode.js` `showExtensionCustom` -> `pushExtensionDialog` ->
+  `editorContainer`), one child of the dock built in `modes/interactive/chat-viewport.js`:
+  `pendingMessages(min 0), status(min 0), widgetsAbove(min 0), editor(shrink 1, min 3),
+  widgetsBelow(min 0), footer(shrink 1, min 0)`, inside a root allocated `terminal.rows`.
+- The row budget was `Math.min(terminal.rows, 24)` in both (image `panelRows`, video
+  `overlayRows`): the panel asked for the WHOLE terminal. Allocating that dock with the host's own
+  `allocateStackSizes` (`@earendil-works/pi-tui`) starves the footer (0 rows) at every terminal
+  height up to 24; with a 2-row reserve the footer keeps its row at every height from 8 up.
+- The close path called `done()` with no repaint, and the host's `restoreEditor` repaints with an
+  incremental diff (`ui.requestRender()`), so the panel's cells stay on screen and the footer is not
+  restored. Gentle Shell wraps every `ui.custom` close with `withOverlayRepaint`
+  (`lib/overlay-repaint.ts`: `done(result)` then `tui.requestRender(true)`) for exactly this.

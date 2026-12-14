@@ -92,6 +92,7 @@
 
 const { WorkspaceError } = require('./errors.ts');
 const palette = require('../shared/tui-paint.ts');
+const { panelRowsFor, repaintOnClose } = require('../shared/panel-host.ts');
 const { describeGpu, detectGpu } = require('../shared/gpu-detect.ts');
 const { sharedConfirmationLines } = require('./install-confirmation.ts');
 const auth = require('./auth.ts');
@@ -547,14 +548,14 @@ function paginate(total, area, cursor) {
 // The rows a bottom-anchored overlay may draw, clamped to the terminal's own height: a
 // host that cannot answer gets the finite default instead of an unbounded frame.
 function overlayRows(hostTui) {
-  let rows = DEFAULT_AVAILABLE_ROWS;
+  let terminalRows = null;
   try {
     const value = hostTui && hostTui.terminal ? hostTui.terminal.rows : undefined;
-    if (Number.isFinite(value) && value > 0) rows = Math.min(value, OVERLAY_MAX_ROWS);
+    if (Number.isFinite(value) && value > 0) terminalRows = value;
   } catch {
     // A hostile host object never breaks the frame.
   }
-  return rows;
+  return panelRowsFor(terminalRows, OVERLAY_MAX_ROWS);
 }
 
 // The option in effect for a section: the stored choice through the one shared resolution, or
@@ -821,7 +822,7 @@ function createInstallProgress(session, initial) {
     try {
       session.ui.custom((hostTui, hostTheme, _keybindings, done) => {
         tui = hostTui;
-        finish = done;
+        finish = repaintOnClose(hostTui, done);
         return {
           render(width) {
             // The frame fits its OWN content to the width it was given (`plainLength`, never the raw
@@ -1648,7 +1649,7 @@ async function runVideoGenerationCommand(options: CommandOptions = {}) {
       tui,
       theme,
       keybindings,
-      done,
+      done: repaintOnClose(tui, done),
       rowsAvailable: () => overlayRows(tui),
     }));
     return { ok: true, cancelled: answer === null || answer === undefined };
