@@ -84,15 +84,14 @@ test('S14/A: refusing only image_generate attaches no extra handler', async () =
   });
   const control = await loadExtension({});
   const events = ({ hooks }) => hooks.map(([name]) => name);
-  // Refusing the image tool takes everything the image entry hangs off it: its gate never attaches,
-  // because there is no tool to guard, and its login never attaches either. The video entry keeps
-  // its reminders, its gate and the one login handler, and nothing is written to the registry.
-  const REMINDERS = ['session_start', 'session_shutdown', 'before_agent_start', 'tool_result', 'input'];
+  // Refusing the image tool takes its gate with it: with no tool to guard, the image entry attaches no
+  // handler at all, and its login never attaches either. The video entry keeps its gate and the one
+  // login handler, and nothing is written to the registry.
   const GATE = ['session_start', 'session_shutdown', 'tool_result', 'tool_call'];
   assert.deepEqual(
     [...events(refused)].sort(),
-    [...REMINDERS, ...REMINDERS, ...GATE, 'session_start'].sort(),
-    'the image entry keeps only its reminders; the video entry keeps reminders, gate and login',
+    [...GATE, 'session_start'].sort(),
+    'the image entry attaches nothing; the video entry keeps its gate and the login',
   );
   assert.deepEqual(calls, []);
 });

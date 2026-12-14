@@ -35,16 +35,12 @@ test('with nothing published on the shell API slot, both commands and all three 
   const loaded = await loadExtension({});
   assert.deepEqual([...loaded.commands.keys()].sort(), PACKAGE_COMMANDS, 'both pickers registered with no shell API at all');
   assert.deepEqual([...loaded.tools.keys()].sort(), PACKAGE_TOOLS, 'and all three tools');
-  // The only hooks on a host that offers no `registerProvider` are the two skill-trigger machines
-  // (S4), five events per entry — the session boundaries, the skill list and prompt of a run, the read
-  // that settles a skill, and the invocation that settles it — followed by that entry's skill gate
-  // (S9): the same two boundaries, the read that opens it, and the call it refuses. No provider login
-  // is attached, because this host cannot take one.
+  // The only hooks on a host that offers no `registerProvider` are each entry's skill gate (S9): the
+  // two session boundaries, the read that opens it, and the call it refuses. No provider login is
+  // attached, because this host cannot take one.
   const hooks = loaded.hooks.map(([event]) => event);
-  const triggerHooks = ['session_start', 'session_shutdown', 'before_agent_start', 'tool_result', 'input'];
   const gateHooks = ['session_start', 'session_shutdown', 'tool_result', 'tool_call'];
-  const entryHooks = [...triggerHooks, ...gateHooks];
-  assert.deepEqual(hooks, [...entryHooks, ...entryHooks], 'the trigger and gate events and nothing else: no login rides a host that cannot take a provider');
+  assert.deepEqual(hooks, [...gateHooks, ...gateHooks], 'the gate events and nothing else: no login rides a host that cannot take a provider');
   assert.equal(globalThis[SHELL_SLOT], undefined, 'and the load published nothing on the slot');
 });
 

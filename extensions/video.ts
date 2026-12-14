@@ -81,15 +81,6 @@ function registerVideoGeneration(pi: VideoHost) {
   } catch {
     // An unloadable tool module leaves the command, the other tool and the package exactly as they were.
   }
-  // THE SKILL REMINDERS (S4): the `video-generation` manifest's `prompt` phrases, delivered at
-  // `before_agent_start` while this session has not read the skill. Registered beside the command and
-  // the tools, with no switch and no shell in between, and independently of them: a host that refuses
-  // a tool or a hook loses the reminder and nothing else.
-  try {
-    libRequire("skill-triggers/register.js").registerSkillTriggers(pi, { skill: "video-generation" });
-  } catch {
-    // An unloadable trigger module costs the reminder, never a tool or the command.
-  }
   // THE SKILL GATE (S9): both tools of this slice are documented by the ONE `video-generation` skill,
   // so both are refused at `tool_call` until this session read `skills/video-generation/SKILL.md`.
   // Registered only when at least one tool exists — a slice the host refused has nothing to gate —

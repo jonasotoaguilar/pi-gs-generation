@@ -45,7 +45,18 @@ test('the call surface is unchanged: the same names, the same required parameter
 });
 
 test('the skills still point the model at themselves before a tool is reached', async () => {
+  // The pointer is the gate now, not a prompt-phrase reminder: a call that arrives before the skill
+  // was read is refused with the skill's own path, and the skill's description is what the model sees
+  // when it lists them.
   const loaded = await loadExtension({});
   const events = loaded.hooks.map(([event]) => event);
-  assert.equal(events.filter((event) => event === 'before_agent_start').length, 2, 'both entries still carry their skill reminders');
+  assert.equal(events.filter((event) => event === 'tool_call').length, 2, 'both entries gate their tools');
+  for (const name of GENERATION_TOOLS) {
+    const refusal = loaded.hooks
+      .filter(([event]) => event === 'tool_call')
+      .map(([, handler]) => handler({ type: 'tool_call', toolCallId: 'c1', toolName: name, input: {} }, { cwd: '/repo' }))
+      .find((answer) => answer !== null && typeof answer === 'object' && answer.block === true);
+    assert.ok(refusal, `${name} is refused before its skill is read`);
+    assert.match(refusal.reason, /SKILL\.md/, `${name} names the file that opens it`);
+  }
 });

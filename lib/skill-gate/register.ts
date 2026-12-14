@@ -16,8 +16,7 @@
 // components are `<skill>/SKILL.md`. Nothing else opens it: not a failed read (`isError`), not a read
 // of a sibling file, not another skill's read. The unlock lives for the session that read the skill
 // and is DROPPED on either session boundary (`session_start`, `session_shutdown`), so `/new`,
-// `/resume`, a fork or a `/reload` never inherits it — the same reset rule the reminders machine
-// already follows.
+// `/resume`, a fork or a `/reload` never inherits it.
 //
 // WHAT it deliberately does NOT do: it reads no manifest, keeps no index and consults no host skill
 // list, so a skill whose manifest is missing or whose invocation is disabled is still gated exactly

@@ -50,3 +50,20 @@ never silently.
 L1 (owner, verbatim): "ahora creemos este plugin /home/jona/dev/projects/pi-gs-generation el cual tendra todo lo que habia aca de
 generacion de imagen y video (este no depende o tiene nada de gentle-shell). Deberia ser algo mas sencillo, pero verifica bien que
 no se te pase nada y que funcione todo correctamente, las ui panels diseno y demas"
+
+L2 (owner, verbatim, after the package shipped 0.1.1): "pero porque esta activo, eso no era de otro proyecto, de
+skills+? porque mierda esta aca, si esto es solo generation?" / "borra eso hooks de la skill y el codigo que lo activa,
+nada que ver esdo, no metas cosas que no corersponde al proyecto"
+
+DECISION: the skill-trigger REMINDERS (S4 as it was written here) are REMOVED, and with them the piece that was
+carried over from the monolith's `lib/skills/skill-triggers.ts` slice: `lib/skill-triggers/{register,triggers}.ts`,
+both `skills/*/hooks/triggers.json` manifests and `tests/skills/skill-triggers.test.ts`. It was generic machinery for
+any package with skills — prompt-phrase matching that reminded the model to read one — and this package generates
+images and video, so that engine was scope it never owned.
+
+WHAT REPLACES IT: nothing, on purpose. `lib/skill-gate/register.ts` (S9) already enforces the reason the reminders
+existed: a generation tool is refused at `tool_call` until the session read its own `SKILL.md`, and the refusal names
+the file. A reminder that can be ignored is now redundant next to a refusal that cannot.
+
+NOTE FOR THE PUBLISHED ARTIFACT: `0.1.0` and `0.1.1` on npm still carry `dist/lib/skill-triggers/*`, because a
+published version is immutable. The next version is the first one without it.

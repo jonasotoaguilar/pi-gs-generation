@@ -10,3 +10,4 @@ __pycache__/
 # the repository and out of the change.
 !odd/
 !odd/**
+art/staging/
