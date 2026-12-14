@@ -139,7 +139,7 @@ describe('the shared install confirmation', () => {
 
   test('prints the caller\'s extra lines last, verbatim, and never a title of its own', () => {
     const extras = [
-      'HyperFrames: hyperframes@0.7.17, from the npm registry, through npx --yes hyperframes@0.7.17 doctor --json',
+      'HyperFrames: hyperframes@0.10.42, from the npm registry, through npx --yes hyperframes@0.10.42 doctor --json',
       'Needs Node 22 or newer and ffmpeg; the doctor reports which one is missing',
     ];
     const lines = sharedConfirmationLines({ files: [file('a', 1)], destination: DESTINATION, freeBytes: 1, extraLines: extras });
@@ -216,7 +216,7 @@ describe('the generators answer from the shared formatter', () => {
     const answer = await created({}).confirmation('hyperframes');
     assert.equal(answer.mode, 'engine');
     assert.deepEqual(answer.lines, [
-      'HyperFrames: hyperframes@0.7.17, from the npm registry, through npx --yes hyperframes@0.7.17 doctor --json',
+      'HyperFrames: hyperframes@0.10.42, from the npm registry, through npx --yes hyperframes@0.10.42 doctor --json',
       'Needs Node 22 or newer and ffmpeg; the doctor reports which one is missing',
       'Writes into the npx cache under your home directory, not into this project',
     ]);

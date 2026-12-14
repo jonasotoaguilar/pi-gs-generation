@@ -246,3 +246,26 @@ Still open, and why:
 3. **The piper/pipeline defect was never reproduced.** The exact npm argv succeeds in a scratch
    prefix and the binding loads, also in the real `~/.pi/agent/npm`. What was fixed is that the
    failure now names its cause; the original npm failure's cause is unknown and no longer hidden.
+
+### L8 — what was actually verified, and what broke my earlier claims
+
+Measured with the real thing, not with stubs: real network for installs, and Pi's own `ModelRuntime` +
+`ModelRegistry` built over the owner's real credentials for the image route.
+
+1. **The piper voice still failed after the catalog fix, for a different reason.** Recorded hops:
+   `huggingface.co → us.aws.cdn.hf.co` (model, 200, 114 MB) and then `huggingface.co → huggingface.co`
+   with a `307` for the small config file. The guard refused a hop back to the row's OWN source host.
+   `acceptedResponse` now pins the source host too; the guard keeps refusing anything else. Verified:
+   binary + voice install from an empty root, real network, 114 206 259 bytes, 105 s.
+2. **`image_generate` refused a signed-in machine because the resolved registry never reached the
+   resolver.** The subscription route calls `resolveCredentials(settings, ctx, …)` with the RAW call
+   context, so the fallback registry added for readiness was not the one the credential resolution
+   read. `contextWith` now hands the resolved registry to that path. Verified with Pi's real runtime:
+   with a registry on the context AND with only the session fallback, the call reaches the backend
+   (a request is attempted); the only refusing shape left is "no registry anywhere", which is correct.
+3. **HyperFrames:** the pin moved to `0.10.42`. Measured: `npx --yes hyperframes@0.10.42 doctor --json`
+   exits 0 with `{ ok: true, blockers: [] }`, and `lint`/`check`/`validate`/`inspect` all exist, as do
+   the `render` flags the module passes. `parseReportedVersion` reads `_meta.version` as well.
+
+What this does NOT prove: the HyperFrames RENDER path end to end (no composition was rendered here),
+and the owner's live Pi case where the registry answers without the login being marked as OAuth.

@@ -1543,3 +1543,45 @@ describe('the hosts a voice row pins (S14)', () => {
     }
   });
 });
+
+// S14 — the guard still refuses a host the catalog does not pin, but a hop back to the row's OWN
+// source host is not an unpinned host: Hugging Face answers a small file with `307` to its own
+// canonical path, and refusing it made every voice install die on its config file AFTER the model had
+// already downloaded.
+describe('a hop back to the source host (S14)', () => {
+  test('a 307 to the source host is followed, and a foreign host is still refused', async () => {
+    const bytes = Buffer.from('{"ok":true}');
+    const seen = [];
+    const fetchImpl = async (url) => {
+      seen.push(new URL(url));
+      if (seen.length === 1) {
+        // The Hub sends the small file to its own canonical path: same host, other path.
+        return new Response(null, { status: 307, headers: { location: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/canonical/x.json' } });
+      }
+      return new Response(bytes, { status: 200, headers: { 'content-length': String(bytes.length) } });
+    };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'odd-piper-source-hop-'));
+    const target = path.join(dir, 'cfg.json');
+    const answer = await downloadToFile({
+      url: 'https://huggingface.co/rhasspy/piper-voices/resolve/main/x.json',
+      expectedHost: 'huggingface.co',
+      redirectHosts: ['us.aws.cdn.hf.co'],
+      expectedBytes: bytes.length,
+      target,
+      fetchImpl,
+    }).then(() => true, (error) => error);
+    assert.equal(answer, true, 'the same host is a legitimate hop');
+    assert.equal(fs.readFileSync(target).length, bytes.length, 'and the bytes land');
+
+    const foreign = await downloadToFile({
+      url: 'https://huggingface.co/x.json',
+      expectedHost: 'huggingface.co',
+      redirectHosts: ['us.aws.cdn.hf.co'],
+      expectedBytes: bytes.length,
+      target: path.join(dir, 'other.json'),
+      fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'https://evil.test/x.json' } }),
+    }).then(() => null, (error) => error);
+    assert.equal(foreign && foreign.code, 'redirect_unpinned', 'a host outside the list is still refused');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});

@@ -124,3 +124,22 @@ test('with nothing configured, the refusal names what was asked and what each id
   assert.match(text, /could not be asked/, 'and an unreadable registry is named as exactly that');
   assert.doesNotMatch(text, /api[_-]?key|Bearer|sk-/, 'no credential value is ever formatted in');
 });
+
+test('the subscription route resolves its credential from the registry this call resolved', async () => {
+  freshAgentDir();
+  // The shape measured on the owner's machine: a stored account login, and a call context that
+  // carries no registry at all. Before the fix the resolver read that empty context and answered
+  // "needs the subscription login" without ever asking Pi.
+  const asked = [];
+  const sessionRegistry = {
+    ...registryAnswering({ 'openai-codex': { configured: true, source: 'stored', oauth: true } }),
+    async getProviderAuth(providerId) {
+      asked.push(providerId);
+      return undefined;
+    },
+  };
+  const tool = createImageGenerateTool({ registry: () => sessionRegistry, fetchImpl: async () => new Response('{}', { status: 500 }) });
+  const result = await tool.execute('call-1', { prompt: 'un perro animado' }, undefined, undefined, { cwd: process.cwd() });
+  assert.doesNotMatch(JSON.stringify(result), NO_PROVIDER, 'the stored login names the route, so the call is not refused as unconfigured');
+  assert.ok(asked.length > 0, 'and the resolver asked THIS registry, which is the credential source that matters');
+});

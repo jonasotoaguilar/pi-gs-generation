@@ -10,15 +10,15 @@
 //
 // THE VERSION IS PINNED. `HYPERFRAMES_VERSION` is the one version this package ships against, written
 // into a frozen constant so no caller can ask for `latest` and no rerun can pull a different package:
-// every child argv names `hyperframes@0.7.17` exactly. The package is reached as `npx --yes
-// hyperframes@0.7.17 <step> …`, needing Node >= 22 and ffmpeg, and each child gets a fixed argv array
+// every child argv names `hyperframes@0.10.42` exactly. The package is reached as `npx --yes
+// hyperframes@0.10.42 <step> …`, needing Node >= 22 and ffmpeg, and each child gets a fixed argv array
 // and a bounded timeout through the injected `run(bin, argv, { timeoutMs, cwd? })` — the
 // `execFile`-shaped seam of a fixed argv. `cwd` is optional and only carried when the caller names one:
 // the engine's steps select their workspace through the working directory, so `renderHyperframes`
 // passes the workspace it just materialized.
 //
 // `doctor({ run, cwd?, offline? })` asks `node --version`, `ffmpeg -version` and `npx --yes
-// hyperframes@0.7.17 doctor --json` and answers `{ ok, node, ffmpeg, hyperframes, blockers }`.
+// hyperframes@0.10.42 doctor --json` and answers `{ ok, node, ffmpeg, hyperframes, blockers }`.
 // `offline: true` inserts `--no-install` immediately after `npx` in that ONE argv, so a caller that
 // must not reach the network (the `/video-generation` panel, which opens before any answer arrives)
 // asks whether the pinned package is already there instead of fetching it; without the flag the argv
@@ -94,7 +94,7 @@ const { validateSlug } = require('../workspace.ts');
 // The engine, PINNED: the one package version this module was written against. Never `latest`, never
 // an unpinned name — a rerun must reach the same engine it reached the first time.
 const HYPERFRAMES_PACKAGE = 'hyperframes';
-const HYPERFRAMES_VERSION = '0.7.17';
+const HYPERFRAMES_VERSION = '0.10.42';
 const PACKAGE_SPEC = `${HYPERFRAMES_PACKAGE}@${HYPERFRAMES_VERSION}`;
 const NPX = 'npx';
 // The one flag an offline probe adds: `npx --no-install` reports the package instead of fetching it.
@@ -290,7 +290,11 @@ function parseReportedVersion(stdout) {
   } catch {
     return null;
   }
-  return isObject(parsed) && typeof parsed.version === 'string' ? parsed.version : null;
+  // 0.7 reported the version at the top level; 0.10 moved it under `_meta`. Both are read, so a host
+  // that ships either answers a version instead of `null`.
+  if (!isObject(parsed)) return null;
+  if (typeof parsed.version === 'string') return parsed.version;
+  return isObject(parsed._meta) && typeof parsed._meta.version === 'string' ? parsed._meta.version : null;
 }
 
 function blocker(piece) {
