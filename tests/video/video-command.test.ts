@@ -12,11 +12,12 @@
 // What the tests pin:
 // - the four sections in catalog order with their effective option and state;
 // - a section's options with their label and state, the saved default whose scope rides the header;
-// - `d` writes `{document:'global'}` and `s` `{document:'project'}`, with exactly the section key
-//   and the option id, and neither key does anything on the section screen;
+// - `d` writes `{document:'global'}` and `u` sets the session override and writes no document,
+//   with exactly the section key and the option id, and neither key does anything on the section
+//   screen;
 // - an option that is not ready is refused with the one fixed sentence naming it and its state;
-// - a project write is refused while the project is untrusted, with the sentence of settings.ts,
-//   and nothing lands on disk;
+// - the header shows the option label and the two-scope suffix (` · default` / ` · session`);
+// - the Kitty CSI-u sequences drive `d` and `u`, and a key-release event never acts;
 // - `enter` on a not-installed local option asks for the confirmation that states size and licence
 //   and installs only when it is accepted; `enter` on a local option with no pinned catalog entry
 //   says so and installs nothing; `enter` on an option with no key names its `/login` entry;
@@ -69,9 +70,8 @@ const DOWN = '\u001b[B';
 const ENTER = '\r';
 const ESCAPE = '\u001b';
 
-const UNTRUSTED_PROJECT = 'The project video settings document is used only when Pi trusts this project.';
-
 const scratch = [];
+let realSessionSequence = 0;
 function scratchDir(prefix) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
   scratch.push(dir);
@@ -99,29 +99,34 @@ function settle() {
   return new Promise((resolve) => setTimeout(resolve, 10));
 }
 
-// The two settings documents as this command reads them: the global block on its own, the merged
-// block project over global, and the document each key was stored in (S21's scope). `write` mirrors
-// `settings.writeVideoSetting`'s own rule, so a write is visible to the next read exactly as the
-// real document would be.
-function settingsStore({ global = {}, project = {} } = {}) {
+// The settings this command reads: the global block on its own, the merged block with the session
+// override over it, and the scope each key came from (global or session). `write` mirrors
+// `settings.writeVideoSetting`'s own rule, so a write is visible to the next read; a project
+// document is kept aside and never read (L3).
+function settingsStore({ global = {}, session = {}, project = {} } = {}) {
   const state = {
     global: { ...global },
+    session: { ...session },
     project: { ...project },
   };
   return {
     state,
     read: () => ({
       global: { ...state.global },
-      effective: { ...state.global, ...state.project },
-      // The project document over the global one: the scope of each key is which document holds it.
+      effective: { ...state.global, ...state.session },
+      // The session override wins over the global default: each key names its own scope.
       scope: {
         ...Object.fromEntries(Object.keys(state.global).map((key) => [key, 'global'])),
-        ...Object.fromEntries(Object.keys(state.project).map((key) => [key, 'project'])),
+        ...Object.fromEntries(Object.keys(state.session).map((key) => [key, 'session'])),
       },
     }),
     write(entry) {
       const target = entry.document === 'project' ? state.project : state.global;
       target[entry.key] = entry.value;
+    },
+    setSession(key, value) {
+      state.session[key] = value;
+      return true;
     },
   };
 }
@@ -144,6 +149,7 @@ function createHost(options: any = {}) {
   const mounts = [];
   const notices = [];
   const writes = [];
+  const sets = [];
   const confirms = [];
   const installs = [];
   const statuses = [];
@@ -161,6 +167,10 @@ function createHost(options: any = {}) {
       writes.push(entry);
       store.write(entry);
       return { ...entry, path: path.join(cwd, '.pi', 'settings.json') };
+    }),
+    setSession: options.setSession ?? ((key, value) => {
+      sets.push({ key, value });
+      return store.setSession(key, value);
     }),
     probe: options.probe ?? (async (optionId) => states[optionId] ?? 'unconfigured'),
     installer: {
@@ -209,6 +219,7 @@ function createHost(options: any = {}) {
     mounts,
     notices,
     writes,
+    sets,
     confirms,
     installs,
     statuses,
@@ -217,7 +228,12 @@ function createHost(options: any = {}) {
     renders,
     editor,
     submits,
-    ctx: { cwd, isProjectTrusted: () => true, ui },
+    ctx: {
+      cwd,
+      isProjectTrusted: () => true,
+      ui,
+      ...(options.sessionId === undefined ? {} : { sessionManager: { getSessionId: () => options.sessionId } }),
+    },
   };
 }
 
@@ -344,10 +360,10 @@ describe('the picker screen', () => {
     assert.match(lines[0], /^╭─ Video generation · 4 sections/);
     // S21: the saved defaults ride above the list, one dim line per section, with where they come
     // from; the list below carries the section names and their states only.
-    assert.equal(lines[1], 'video: pixabay · global');
-    assert.equal(lines[2], 'tts: azure · global');
-    assert.equal(lines[3], 'music: freesound · global');
-    assert.equal(lines[4], 'engine: ffmpeg · global');
+    assert.equal(lines[1], 'video: Pixabay · default');
+    assert.equal(lines[2], 'tts: Azure · default');
+    assert.equal(lines[3], 'music: Freesound · default');
+    assert.equal(lines[4], 'engine: ffmpeg · default');
     assert.equal(lines[6], 'Video · no key');
     assert.equal(lines[7], 'Text to speech · ready');
     assert.equal(lines[8], 'Music · no key');
@@ -363,7 +379,7 @@ describe('the picker screen', () => {
     const host = createHost({
       store: settingsStore({
         global: { video: 'pexels', tts: 'azure', music: 'synth', engine: 'ffmpeg' },
-        project: { tts: 'elevenlabs' },
+        session: { tts: 'elevenlabs' },
       }),
       states: { ...ALL_READY, piper: 'not installed' },
     });
@@ -371,16 +387,16 @@ describe('the picker screen', () => {
 
     const lines = rows(component);
     assert.match(lines[0], /^╭─ Video generation · Text to speech/);
-    assert.equal(lines[1], 'tts: elevenlabs · project', 'the section header states the saved value and its scope');
+    assert.equal(lines[1], 'tts: ElevenLabs · session', 'the section header states the saved value and its scope');
     assert.equal(lines[3], 'Piper · not installed');
     assert.equal(lines[4], 'Azure · ready');
     assert.equal(lines[5], 'ElevenLabs · ready');
     assert.equal(lines[6], 'Google · unconfigured');
-    assert.equal(lines[8], '↑↓ move · enter install/configure · d global · s project · esc back');
+    assert.equal(lines[8], '↑↓ move · enter install/configure · d make default · u use in session · esc back');
     assert.equal(lines.join('\n').includes('[global default]'), false, 'no row repeats a header fact');
     assert.equal(lines.join('\n').includes('[project default]'), false, 'no row repeats a header fact');
 
-    // `enter` on a ready option needs nothing: the row says ready and the footer lists d and s, so
+    // `enter` on a ready option needs nothing: the row says ready and the footer lists d and u, so
     // S26 makes the key silent instead of describing them.
     component.handleInput(DOWN);
     component.handleInput(ENTER);
@@ -404,37 +420,38 @@ describe('the picker screen', () => {
 });
 
 describe('the two default keys', () => {
-  test('d writes the global default and s the project default, and only on an option row', async () => {
+  test('d writes the global default and u uses the option in session, and only on an option row', async () => {
     const host = createHost({ store: settingsStore({ global: { ...STORED } }), states: { ...ALL_READY } });
     const { pending, component } = await openPicker(host);
 
     component.handleInput('d');
-    component.handleInput('s');
+    component.handleInput('u');
     await settle();
     assert.deepEqual(host.writes, [], 'the section screen writes nothing');
+    assert.deepEqual(host.sets, [], 'and sets no session override');
 
     component.handleInput(DOWN);
     component.handleInput(ENTER);
     component.handleInput('d');
-    await waitFor(() => host.writes.length === 1, 'the global write');
+    await waitFor(() => host.writes.length === 1, 'the default write');
 
     assert.deepEqual(host.writes[0], { document: 'global', key: 'tts', value: 'piper' });
 
     // The header follows the write, which is where the save is stated (S26): no chat line.
     await settle();
-    assert.equal(rowStartingWith(component, 'tts: '), 'tts: piper · global');
+    assert.equal(rowStartingWith(component, 'tts: '), 'tts: Piper · default');
 
-    component.handleInput('s');
-    await waitFor(() => host.writes.length === 2, 'the project write');
-    assert.deepEqual(host.writes[1], { document: 'project', key: 'tts', value: 'piper' });
+    component.handleInput(DOWN);
+    component.handleInput('u');
+    await waitFor(() => host.sets.length === 1, 'the session choice');
+    assert.deepEqual(host.sets[0], { key: 'tts', value: 'azure' });
+    assert.deepEqual(host.writes, [{ document: 'global', key: 'tts', value: 'piper' }],
+      'u writes no settings document');
 
     // S26: the header now carries the saved value and its scope, so the keys notify nothing.
     assert.deepEqual(host.notices, [], 'the header is the one place the save is stated');
-
-    // The rows are read again after a write, so the header follows the documents: `s` wrote the
-    // project document, and the option screen says so.
     assert.equal(rowStartingWith(component, 'Piper · ready'), 'Piper · ready');
-    assert.equal(rowStartingWith(component, 'tts: '), 'tts: piper · project');
+    assert.equal(rowStartingWith(component, 'tts: '), 'tts: Azure · session');
 
     closePanel(component);
     await pending;
@@ -448,15 +465,16 @@ describe('the two default keys', () => {
     const { pending, component } = await openTtsSection(host);
 
     component.handleInput('d');
-    await waitFor(() => host.notices.length === 1, 'the global refusal');
-    component.handleInput('s');
-    await waitFor(() => host.notices.length === 2, 'the project refusal');
+    await waitFor(() => host.notices.length === 1, 'the default refusal');
+    component.handleInput('u');
+    await waitFor(() => host.notices.length === 2, 'the session refusal');
 
     const refusal = MESSAGES.not_ready('Piper', 'not installed');
-    assert.equal(refusal, 'Install Piper with Enter, then press d or s; nothing was changed.');
+    assert.equal(refusal, 'Install Piper with Enter, then press d or u; nothing was changed.');
     assert.equal(host.notices[0].text, refusal);
     assert.equal(host.notices[1].text, refusal);
     assert.deepEqual(host.writes, []);
+    assert.deepEqual(host.sets, []);
     // S26: the refusal names the next action and never repeats the state the row shows.
     assert.equal(rows(component).some((row) => row.includes(refusal)), false);
     assert.equal(refusal.includes('not installed'), false);
@@ -465,29 +483,170 @@ describe('the two default keys', () => {
     await pending;
   });
 
-  test('a project default is refused while the project is untrusted, with the sentence of settings.ts', async () => {
-    const projectDir = scratchDir('odd-video-command-untrusted-');
-    const env = { PI_CODING_AGENT_DIR: scratchDir('odd-video-command-agent-') };
-    const host = createHost({
-      store: settingsStore({ global: { ...STORED } }),
-      states: { ...ALL_READY },
-      writeSetting: (entry) => settings.writeVideoSetting({
-        ...entry,
-        ctx: { cwd: projectDir, isProjectTrusted: () => false },
-        env,
-      }),
-    });
+  test('s is gone and u writes no settings document', async () => {
+    const host = createHost({ store: settingsStore({ global: { ...STORED } }), states: { ...ALL_READY } });
     const { pending, component } = await openTtsSection(host);
 
     component.handleInput('s');
-    await waitFor(() => host.notices.length === 1, 'the untrusted refusal');
+    await settle();
+    assert.deepEqual(host.writes, [], 's is not a key any more');
+    assert.deepEqual(host.sets, []);
 
-    assert.equal(host.notices[0].text, UNTRUSTED_PROJECT);
-    assert.equal(host.notices[0].level, 'error');
-    assert.equal(fs.existsSync(path.join(projectDir, '.pi', 'settings.json')), false);
+    component.handleInput('u');
+    await waitFor(() => host.sets.length === 1, 'the session choice');
+    assert.deepEqual(host.writes, [], 'u keeps the choice in the session only');
+    assert.deepEqual(host.sets[0], { key: 'tts', value: 'piper' });
 
     closePanel(component);
     await pending;
+  });
+});
+
+describe('the real picker answers the CSI-u default and session keys', () => {
+  function realScopeHost(globalBlock, states) {
+    const dir = scratchDir('odd-video-command-real-scope-');
+    const env = { PI_CODING_AGENT_DIR: dir };
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, `${JSON.stringify({ videoGeneration: globalBlock }, null, 2)}\n`, 'utf8');
+    realSessionSequence += 1;
+    const sessionId = `real-scope-session-${realSessionSequence}`;
+    const sessionCtx = { sessionManager: { getSessionId: () => sessionId } };
+    const writes = [];
+    const host = createHost({
+      store: settingsStore({ global: { ...globalBlock } }),
+      states,
+      sessionId,
+      readSettings: () => ({
+        global: settings.readVideoSettings({ env }),
+        effective: settings.readVideoSettings({ ctx: sessionCtx, env }),
+        scope: settings.readVideoSettingScopes({ ctx: sessionCtx, env }),
+      }),
+      writeSetting: (entry) => {
+        writes.push(entry);
+        return settings.writeVideoSetting({ ...entry, ctx: sessionCtx, env });
+      },
+      setSession: (key, value) => settings.setSessionVideoSetting(sessionCtx, key, value),
+    });
+    return {
+      host,
+      env,
+      file,
+      sessionCtx,
+      writes,
+      cleanup() {
+        settings.clearSessionVideoSettings(sessionCtx);
+      },
+    };
+  }
+
+  async function openAtWidth(host, width) {
+    const opened = await mountPicker(host);
+    opened.component.render(width);
+    await settle();
+    return opened;
+  }
+
+  async function enterTtsAndPickAzure(component) {
+    component.handleInput(DOWN);
+    component.handleInput(ENTER);
+    component.handleInput(DOWN);
+  }
+
+  test('CSI-u d: \\x1b[100u writes the chosen option to the temp agent document and repaints at 80 and 120 columns', async () => {
+    for (const width of [80, 120]) {
+      const fixture = realScopeHost({ ...STORED }, { ...ALL_READY });
+      try {
+        const { pending, component } = await openAtWidth(fixture.host, width);
+        enterTtsAndPickAzure(component);
+        component.handleInput('\u001b[100u');
+        await waitFor(() => fixture.writes.length === 1, `the default write at ${width}`);
+        await settle();
+
+        assert.deepEqual(fixture.writes[0], { document: 'global', key: 'tts', value: 'azure' });
+        assert.equal(JSON.parse(fs.readFileSync(fixture.file, 'utf8')).videoGeneration.tts, 'azure');
+        assert.equal(rows(component, width).find((row) => row.startsWith('tts: ')), 'tts: Azure · default');
+        assert.deepEqual(settings.sessionVideoSettings(fixture.sessionCtx), {});
+
+        closePanel(component);
+        await pending;
+      } finally {
+        fixture.cleanup();
+      }
+    }
+  });
+
+  test('CSI-u u: \\x1b[117u writes no document, repaints session scope, and readVideoSettings returns the choice', async () => {
+    for (const width of [80, 120]) {
+      const fixture = realScopeHost({ ...STORED }, { ...ALL_READY });
+      try {
+        const before = fs.readFileSync(fixture.file, 'utf8');
+        const { pending, component } = await openAtWidth(fixture.host, width);
+        enterTtsAndPickAzure(component);
+        component.handleInput('\u001b[117u');
+        await waitFor(
+          () => settings.readVideoSettings({ ctx: fixture.sessionCtx, env: fixture.env }).tts === 'azure',
+          `the session choice at ${width}`,
+        );
+        await settle();
+
+        assert.deepEqual(fixture.writes, [], 'u writes no settings document');
+        assert.equal(fs.readFileSync(fixture.file, 'utf8'), before, 'the global document is unchanged');
+        assert.equal(settings.readVideoSettings({ ctx: fixture.sessionCtx, env: fixture.env }).tts, 'azure');
+        assert.equal(settings.readVideoSettingScopes({ ctx: fixture.sessionCtx, env: fixture.env }).tts, 'session');
+        assert.equal(rows(component, width).find((row) => row.startsWith('tts: ')), 'tts: Azure · session');
+
+        closePanel(component);
+        await pending;
+      } finally {
+        fixture.cleanup();
+      }
+    }
+  });
+
+  test('a CSI-u key-release (\\x1b[100:3u) changes nothing', async () => {
+    for (const width of [80, 120]) {
+      const fixture = realScopeHost({ ...STORED }, { ...ALL_READY });
+      try {
+        const before = fs.readFileSync(fixture.file, 'utf8');
+        const { pending, component } = await openAtWidth(fixture.host, width);
+        enterTtsAndPickAzure(component);
+        component.handleInput('\u001b[100:3u');
+        await settle();
+
+        assert.deepEqual(fixture.writes, [], 'a release writes nothing');
+        assert.deepEqual(settings.sessionVideoSettings(fixture.sessionCtx), {}, 'and sets no session override');
+        assert.equal(fs.readFileSync(fixture.file, 'utf8'), before);
+        assert.equal(rows(component, width).find((row) => row.startsWith('tts: ')), 'tts: Piper · default');
+
+        closePanel(component);
+        await pending;
+      } finally {
+        fixture.cleanup();
+      }
+    }
+  });
+
+  test('createVideoCommandDeps reads global without session, effective with it, and the scope map', () => {
+    const dir = scratchDir('odd-video-command-deps-scope-');
+    const env = { PI_CODING_AGENT_DIR: dir };
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, `${JSON.stringify({ videoGeneration: { tts: 'piper' } }, null, 2)}\n`, 'utf8');
+    realSessionSequence += 1;
+    const sessionCtx = {
+      cwd: dir,
+      sessionManager: { getSessionId: () => `deps-scope-session-${realSessionSequence}` },
+    };
+    const deps = createVideoCommandDeps({ ctx: sessionCtx, env, resolveEngine: async () => null });
+    try {
+      settings.setSessionVideoSetting(sessionCtx, 'tts', 'azure');
+      assert.deepEqual(deps.readSettings().global, { tts: 'piper' }, 'global carries no session override');
+      assert.deepEqual(deps.readSettings().effective, { tts: 'azure' }, 'effective carries it');
+      assert.deepEqual(deps.readSettings().scope, { tts: 'session' });
+      assert.equal(deps.setSession('tts', 'piper'), true);
+      assert.deepEqual(deps.readSettings().effective, { tts: 'piper' });
+    } finally {
+      settings.clearSessionVideoSettings(sessionCtx);
+    }
   });
 });
 
@@ -664,7 +823,7 @@ describe('enter on an API option with no key opens Pi\'s own /login (S18)', () =
   test('the fallback host walks the same hand-off through its own picks', async () => {
     const host = createHost({ store: settingsStore({ global: { ...STORED } }), states: { ...ALL_READY, freesound: 'no key' } });
     delete host.ui.custom;
-    host.answers.push('Music · ready · synth · global', 'Freesound · no key', 'Install or configure');
+    host.answers.push('Music · ready · Local synth · default', 'Freesound · no key', 'Install or configure');
 
     const result = await runVideoGenerationCommand({ ctx: host.ctx, deps: host.deps });
 
@@ -766,7 +925,7 @@ describe('the first run', () => {
 
     // The rows are re-read after the write, so the picker shows what is now the default, and no
     // later paint writes again.
-    assert.equal(rows(component)[1], 'video: pexels · global');
+    assert.equal(rows(component)[1], 'video: Pexels · default');
     assert.equal(rows(component)[6], 'Video · ready');
     assert.equal(rows(component)[8], 'Music · ready');
     component.render(120);
@@ -784,9 +943,9 @@ describe('a host without the overlay seam', () => {
     const host = createHost({ store: settingsStore({ global: { ...STORED } }), states: { ...ALL_READY } });
     delete host.ui.custom;
     host.answers.push(
-      'Text to speech · ready · piper · global',
+      'Text to speech · ready · Piper · default',
       'Piper · ready',
-      'Set as global default',
+      'Set as default',
     );
 
     const result = await runVideoGenerationCommand({ ctx: host.ctx, deps: host.deps });
@@ -797,10 +956,10 @@ describe('a host without the overlay seam', () => {
     // S21: a host with no header row gets the same facts in its lines — the saved default and the
     // document it lives in — so the scope is never invisible.
     assert.deepEqual(host.selects[0].options, [
-      'Video · ready · pexels · global',
-      'Text to speech · ready · piper · global',
-      'Music · ready · synth · global',
-      'Engine · ready · ffmpeg · global',
+      'Video · ready · Pexels · default',
+      'Text to speech · ready · Piper · default',
+      'Music · ready · Local synth · default',
+      'Engine · ready · ffmpeg · default',
       'Cancel',
     ]);
     assert.deepEqual(host.selects[1].options, [
@@ -810,16 +969,35 @@ describe('a host without the overlay seam', () => {
       'Google · unconfigured',
       'Cancel',
     ]);
-    assert.equal(host.selects[1].title, 'video-generation · Text to speech · piper · global',
+    assert.equal(host.selects[1].title, 'video-generation · Text to speech · Piper · default',
       'the section header rides the prompt of the option step');
     assert.deepEqual(host.selects[2].options, [
-      'Set as global default',
-      'Set as project default',
+      'Set as default',
+      'Use in session',
       'Install or configure',
       'Cancel',
     ]);
     assert.deepEqual(host.writes, [{ document: 'global', key: 'tts', value: 'piper' }]);
     assert.equal(host.notices[0].text, MESSAGES.global_saved('tts', 'Piper'));
+    assert.equal(host.notices[0].text, 'Saved tts = Piper as the default.');
+  });
+
+  test('Use in session sets the session override, writes no document and notifies without a panel', async () => {
+    const host = createHost({ store: settingsStore({ global: { ...STORED } }), states: { ...ALL_READY } });
+    delete host.ui.custom;
+    host.answers.push(
+      'Text to speech · ready · Piper · default',
+      'Piper · ready',
+      'Use in session',
+    );
+
+    const result = await runVideoGenerationCommand({ ctx: host.ctx, deps: host.deps });
+
+    assert.deepEqual(result, { ok: true, cancelled: false });
+    assert.deepEqual(host.writes, [], 'u writes no settings document');
+    assert.deepEqual(host.sets, [{ key: 'tts', value: 'piper' }]);
+    assert.equal(host.notices[0].text, MESSAGES.session_saved('tts', 'Piper'));
+    assert.equal(host.notices[0].text, 'Using tts = Piper in this session.');
   });
 
   test('answers no-ui when neither seam exists, without touching a dependency', async () => {
@@ -1490,7 +1668,7 @@ describe('the panel opens before any answer arrives', () => {
 
     const lines = rows(component);
     assert.match(lines[0], /^╭─ Video generation · 4 sections/);
-    assert.equal(lines[1], 'video: pexels · global');
+    assert.equal(lines[1], 'video: Pexels · default');
     assert.equal(lines[6], 'Video · checking…');
     assert.equal(lines[7], 'Text to speech · checking…');
     assert.equal(lines[8], 'Music · ready', 'the always-ready option answers without a probe');
@@ -1660,7 +1838,7 @@ describe('the frame', () => {
     const optionFrame = marked.component.render(80).join('\n');
     assert.match(optionFrame, /«dim»not installed/, 'the dim state');
     assert.match(optionFrame, /«warning»no key/, 'the warning state');
-    assert.match(optionFrame, /«label»tts: «value»piper«label» · «label»global/, 'the header states the saved value and its scope');
+    assert.match(optionFrame, /«label»tts: «value»Piper«label» · «label»default/, 'the header states the saved value and its scope');
     closePanel(marked.component);
     await marked.pending;
 
@@ -1697,15 +1875,17 @@ describe('the keys', () => {
     component.handleInput('C');
     assert.match(rows(component)[0], /^╭─ Video generation · Text to speech/);
 
-    // `d` and `s` are this command's own letters and have no binding: they answer raw.
+    // `d` and `u` are this command's own letters and have no binding: they answer raw.
     component.handleInput('D');
     component.handleInput('d');
-    await waitFor(() => host.writes.length === 1, 'the global write');
+    await waitFor(() => host.writes.length === 1, 'the default write');
     assert.deepEqual(host.writes[0], { document: 'global', key: 'tts', value: 'azure' });
     await settle();
-    component.handleInput('s');
-    await waitFor(() => host.writes.length === 2, 'the project write');
-    assert.deepEqual(host.writes[1], { document: 'project', key: 'tts', value: 'azure' });
+    component.handleInput('u');
+    await waitFor(() => host.sets.length === 1, 'the session choice');
+    assert.deepEqual(host.sets[0], { key: 'tts', value: 'azure' });
+    assert.deepEqual(host.writes, [{ document: 'global', key: 'tts', value: 'azure' }],
+      'u writes no settings document');
     await settle();
 
     component.handleInput('U');
@@ -1732,7 +1912,7 @@ describe('the keys', () => {
     assert.match(rows(component)[0], /^╭─ Video generation · Video/, 'enter as \\n');
     component.handleInput('\r');
     await settle();
-    // S26: the row says ready and the footer lists d and s, so the key says nothing.
+    // S26: the row says ready and the footer lists d and u, so the key says nothing.
     assert.deepEqual(host.notices, [], 'a ready row notifies nothing');
 
     component.handleInput('\u0003');
@@ -2091,11 +2271,16 @@ describe('esc returns one level, and only the first level closes (S19)', () => {
 // --- T9 (S21): the saved defaults ride above the list, with the document they come from ----------
 
 describe('the saved defaults are header lines above the lists (S21)', () => {
-  const SAVED = Object.freeze(['video: pexels · global', 'tts: piper · global', 'music: synth · global', 'engine: ffmpeg · global']);
+  const SAVED = Object.freeze([
+    'video: Pexels · default',
+    'tts: Piper · default',
+    'music: Local synth · default',
+    'engine: ffmpeg · default',
+  ]);
 
   test('nothing saved reads not chosen, and the list below carries the section names only', async () => {
     // A probe that never answers is a section with no default yet: `preflight` has written nothing.
-    const host = createHost({ store: settingsStore({ global: {}, project: {} }), probe: () => new Promise(() => {}) });
+    const host = createHost({ store: settingsStore({ global: {} }), probe: () => new Promise(() => {}) });
     const { pending, component } = await openPicker(host);
 
     assert.deepEqual(rows(component).slice(1, 5), [
@@ -2108,22 +2293,44 @@ describe('the saved defaults are header lines above the lists (S21)', () => {
     await pending;
   });
 
-  test('global only, project only, and both with the project winning', async () => {
+  test('the header shows the option label with the default or session scope, and ignores a project document', async () => {
     const cases = [
       {
         store: settingsStore({ global: { ...STORED } }),
         header: SAVED,
       },
       {
-        store: settingsStore({ global: {}, project: { ...STORED } }),
-        header: ['video: pexels · project', 'tts: piper · project', 'music: synth · project', 'engine: ffmpeg · project'],
+        store: settingsStore({ global: {}, session: { ...STORED } }),
+        header: [
+          'video: Pexels · session',
+          'tts: Piper · session',
+          'music: Local synth · session',
+          'engine: ffmpeg · session',
+        ],
       },
       {
         store: settingsStore({
           global: { video: 'pixabay', tts: 'piper', music: 'synth', engine: 'ffmpeg' },
-          project: { video: 'pexels' },
+          session: { video: 'pexels' },
         }),
-        header: ['video: pexels · project', 'tts: piper · global', 'music: synth · global', 'engine: ffmpeg · global'],
+        header: [
+          'video: Pexels · session',
+          'tts: Piper · default',
+          'music: Local synth · default',
+          'engine: ffmpeg · default',
+        ],
+      },
+      {
+        store: settingsStore({
+          global: { ...STORED, video: 'wan21-t2v-1.3b-q4' },
+          project: { tts: 'elevenlabs' },
+        }),
+        header: [
+          'video: Wan 2.1 1.3B · Q4_K_M · default',
+          'tts: Piper · default',
+          'music: Local synth · default',
+          'engine: ffmpeg · default',
+        ],
       },
     ];
     for (const one of cases) {
@@ -2139,14 +2346,14 @@ describe('the saved defaults are header lines above the lists (S21)', () => {
     const host = createHost({
       store: settingsStore({
         global: { video: 'pexels', tts: 'azure', music: 'synth', engine: 'ffmpeg' },
-        project: { tts: 'elevenlabs' },
+        session: { tts: 'elevenlabs' },
       }),
       states: { ...ALL_READY },
     });
     const { pending, component } = await openTtsSection(host);
     const frame = rows(component).join('\n');
 
-    assert.equal(rows(component)[1], 'tts: elevenlabs · project');
+    assert.equal(rows(component)[1], 'tts: ElevenLabs · session');
     assert.equal(frame.includes('['), false, 'no row carries a default mark any more');
     assert.equal(rows(component).some((row) => row === 'ElevenLabs · ready'), true);
     assert.equal(rows(component).some((row) => row === 'Azure · ready'), true);

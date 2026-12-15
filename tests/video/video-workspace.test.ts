@@ -375,17 +375,22 @@ describe('validating one artifact', () => {
     });
     const files = sources(dir);
     assert.ok(files.length > 0, 'the module directory holds source files');
-    // The one allowed exception: auth.ts loads the host's own `@earendil-works/pi-ai/compat`, a peer
-    // dependency declared in package.json, lazily and only to build a login provider.
-    const HOST_PEER = new Map([['auth.ts', new Set(['@earendil-works/pi-ai/compat'])]]);
+    // The allowed exceptions are the host peers declared in package.json: auth.ts loads Pi's
+    // `@earendil-works/pi-ai/compat` to build a login provider, and the picker loads Pi's
+    // `@earendil-works/pi-tui` key helpers lazily (with the raw-byte fallback when absent).
+    const HOST_PEER = new Map([
+      ['auth.ts', new Set(['@earendil-works/pi-ai/compat'])],
+    ]);
+    const DECLARED_HOST_PEER = new Set(['@earendil-works/pi-tui']);
     for (const full of files) {
       const file = path.relative(dir, full);
       const source = fs.readFileSync(full, 'utf8');
       for (const match of source.matchAll(/require\('([^']+)'\)/g)) {
         const specifier = match[1];
         const allowed = specifier.startsWith('node:') || specifier.startsWith('./') || specifier.startsWith('../')
+          || DECLARED_HOST_PEER.has(specifier)
           || (HOST_PEER.get(file)?.has(specifier) ?? false);
-        assert.equal(allowed, true, `${file} requires ${specifier}, which is neither a builtin, a sibling nor the one declared host peer`);
+        assert.equal(allowed, true, `${file} requires ${specifier}, which is neither a builtin, a sibling nor a declared host peer`);
       }
     }
   });

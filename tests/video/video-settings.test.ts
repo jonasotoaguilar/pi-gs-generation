@@ -8,10 +8,12 @@
 //   local `synth` is the one option that needs no install and no key (`alwaysReady`). The catalog
 //   and its lookups are frozen: there is no runtime registration, so a later task cannot widen
 //   what `/video-generation` offers.
-// - The block is one namespaced key, `videoGeneration`, inside Pi's own settings documents: global
-//   at `<agent dir>/settings.json`, project at `<cwd>/.pi/settings.json` only while Pi reports the
-//   project trusted. Reading asks the host view (`pi.getSettings()`) first and the two documents
-//   second, project over global. No environment variable supplies a value.
+// - The block is one namespaced key, `videoGeneration`, inside Pi's global settings document at
+//   `<agent dir>/settings.json`. A project document is written only through `writeVideoSetting`'s
+//   existing API and is never read for selection (odd/tasks/panel-defects.md L3). A session override
+//   (`u`) wins over the global default for its own Pi session id and is never written. Reading asks
+//   the host view (`pi.getSettings()`) first and the global document second, then merges the session
+//   override over either. No environment variable supplies a value.
 // - One key per section, and its value must be an option id OF THAT SECTION: `video: 'piper'` is
 //   refused, because a wrong value is not a downgrade, it is a refusal.
 // - A write replaces ONE value span and copies every other byte through — neighbouring keys,
@@ -39,6 +41,13 @@ const settings = require('../../lib/video-generation/settings.ts');
 const resolve = require('../../lib/video-generation/resolve.ts');
 
 const scratch = [];
+let sessionSequence = 0;
+
+function sessionContext() {
+  sessionSequence += 1;
+  const id = `video-settings-session-${sessionSequence}`;
+  return { sessionManager: { getSessionId: () => id } };
+}
 
 function scratchDir() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'odd-video-settings-')));
@@ -366,7 +375,7 @@ describe('the videoGeneration settings block', () => {
     assert.equal(readText(fixture.globalFile), before);
   });
 
-  test('project over global, and the project document is read only while trusted', () => {
+  test('a project document is not read, even while Pi trusts the project', () => {
     const fixture = settingsFixture();
     writeDocument(fixture.globalFile, {
       theme: 'dark',
@@ -374,18 +383,51 @@ describe('the videoGeneration settings block', () => {
     });
     writeDocument(fixture.projectFile, { [settings.NAMESPACE]: { tts: 'azure', engine: 'hyperframes' } });
 
-    assert.deepEqual(settings.readVideoSettings({ ctx: fixture.trusted, env: fixture.env }), {
-      video: 'pexels',
-      tts: 'azure',
-      music: 'freesound',
-      engine: 'hyperframes',
+    const expected = { video: 'pexels', tts: 'piper', music: 'freesound', engine: 'ffmpeg' };
+    assert.deepEqual(settings.readVideoSettings({ ctx: fixture.trusted, env: fixture.env }), expected);
+    assert.deepEqual(settings.readVideoSettings({ ctx: fixture.untrusted, env: fixture.env }), expected);
+  });
+
+  test('a project-only document supplies no setting and no scope', () => {
+    const fixture = settingsFixture();
+    writeDocument(fixture.projectFile, { [settings.NAMESPACE]: { video: 'pixabay', tts: 'azure' } });
+    assert.deepEqual(settings.readVideoSettings({ ctx: fixture.trusted, env: fixture.env }), {});
+    assert.deepEqual(settings.readVideoSettingScopes({ ctx: fixture.trusted, env: fixture.env }), {});
+  });
+
+  test('a session override wins over the global default and reports scope session', () => {
+    const fixture = settingsFixture();
+    const global = { video: 'pexels', tts: 'piper', music: 'synth', engine: 'ffmpeg' };
+    writeDocument(fixture.globalFile, { [settings.NAMESPACE]: global });
+    const ctx = sessionContext();
+
+    assert.equal(settings.setSessionVideoSetting(ctx, 'tts', 'azure'), true);
+    assert.deepEqual(settings.sessionVideoSettings(ctx), { tts: 'azure' });
+    assert.deepEqual(settings.readVideoSettings({ ctx, env: fixture.env }), { ...global, tts: 'azure' });
+    assert.deepEqual(settings.readVideoSettingScopes({ ctx, env: fixture.env }), {
+      video: 'global',
+      tts: 'session',
+      music: 'global',
+      engine: 'global',
     });
-    assert.deepEqual(settings.readVideoSettings({ ctx: fixture.untrusted, env: fixture.env }), {
-      video: 'pexels',
-      tts: 'piper',
-      music: 'freesound',
-      engine: 'ffmpeg',
+    // The same override wins over the host's own snapshot too.
+    const pi = { getSettings: () => ({ [settings.NAMESPACE]: { ...global } }) };
+    assert.deepEqual(settings.readVideoSettings({ pi, ctx, env: fixture.env }), { ...global, tts: 'azure' });
+    // Another Pi session sees only the base default.
+    const other = sessionContext();
+    assert.deepEqual(settings.readVideoSettings({ ctx: other, env: fixture.env }), global);
+    assert.deepEqual(settings.readVideoSettingScopes({ ctx: other, env: fixture.env }), {
+      video: 'global',
+      tts: 'global',
+      music: 'global',
+      engine: 'global',
     });
+
+    assert.equal(settings.clearSessionVideoSettings(ctx), true);
+    assert.deepEqual(settings.sessionVideoSettings(ctx), {});
+    assert.deepEqual(settings.readVideoSettings({ ctx, env: fixture.env }), global);
+    assert.equal(settings.setSessionVideoSetting({}, 'tts', 'azure'), false, 'no session id stores nothing');
+    assert.deepEqual(settings.sessionVideoSettings({}), {});
   });
 
   test('a stored value that is not an option of its section is ignored, not guessed at', () => {
@@ -618,8 +660,8 @@ describe('the videoGeneration settings block', () => {
     assert.deepEqual(readDocument(fixture.globalFile), { [settings.NAMESPACE]: { tts: 'piper' } });
     assert.deepEqual(readDocument(fixture.projectFile), { [settings.NAMESPACE]: { tts: 'azure' } });
     assert.deepEqual(settings.readVideoSettings({ ctx: fixture.trusted, env: fixture.env }), {
-      tts: 'azure',
-    });
+      tts: 'piper',
+    }, 'the project document is written, but never read for the selection');
   });
 });
 
@@ -921,8 +963,8 @@ describe('preflight with an asynchronous probe (the real readiness probe is asyn
 
 // The merged read answers the VALUE and never where it came from, and the panel's header has to
 // say which document supplied it. This is the smallest read that answers that, per key.
-describe('the document each section key came from (S21)', () => {
-  test('global only, project only, and both with the project winning', () => {
+describe('the scope each section key came from (S21)', () => {
+  test('the global document states global, and a project document is never a scope', () => {
     const fixture = settingsFixture();
     const block = { video: 'pexels', tts: 'piper', music: 'synth', engine: 'ffmpeg' };
 
@@ -936,35 +978,40 @@ describe('the document each section key came from (S21)', () => {
     writeDocument(fixture.projectFile, { videoGeneration: { video: 'pixabay' } });
     assert.deepEqual(
       settings.readVideoSettingScopes({ ctx: fixture.trusted, env: fixture.env }),
-      { video: 'project', tts: 'global', music: 'global', engine: 'global' },
-      'a key in both documents is the project document, which is the one the merged read takes',
+      { video: 'global', tts: 'global', music: 'global', engine: 'global' },
+      'a project document is not a scope any more (L3)',
     );
     assert.equal(
       settings.readVideoSettings({ ctx: fixture.trusted, env: fixture.env }).video,
-      'pixabay',
+      'pexels',
       'and the merged read agrees with the scope the header names',
-    );
-
-    assert.equal(
-      settings.readVideoSettingScopes({ ctx: fixture.untrusted, env: fixture.env }).video,
-      'global',
-      'an untrusted project document is never opened, so nothing there is a scope',
     );
   });
 
-  test('a project-only value answers project and nothing else', () => {
+  test('a session override states session for its key and leaves the base defaults global', () => {
+    const fixture = settingsFixture();
+    writeDocument(fixture.globalFile, {
+      videoGeneration: { video: 'pexels', tts: 'piper', music: 'synth', engine: 'ffmpeg' },
+    });
+    writeDocument(fixture.projectFile, { videoGeneration: { tts: 'elevenlabs' } });
+    const ctx = sessionContext();
+    settings.setSessionVideoSetting(ctx, 'tts', 'azure');
+    assert.deepEqual(
+      settings.readVideoSettingScopes({ ctx, env: fixture.env }),
+      { video: 'global', tts: 'session', music: 'global', engine: 'global' },
+    );
+    assert.equal(settings.readVideoSettings({ ctx, env: fixture.env }).tts, 'azure');
+  });
+
+  test('a project-only value answers no scope and no selection', () => {
     const fixture = settingsFixture();
     writeDocument(fixture.projectFile, { videoGeneration: { tts: 'elevenlabs' } });
     assert.deepEqual(
       settings.readVideoSettingScopes({ ctx: fixture.trusted, env: fixture.env }),
-      { tts: 'project' },
-      'only the keys the project document really holds',
-    );
-    assert.deepEqual(
-      settings.readVideoSettingScopes({ ctx: fixture.untrusted, env: fixture.env }),
       {},
-      'and an untrusted project supplies none of them',
+      'the project document is not read',
     );
+    assert.deepEqual(settings.readVideoSettings({ ctx: fixture.trusted, env: fixture.env }), {});
   });
 
   test('a value that is not an option of its section is not a scope either', () => {

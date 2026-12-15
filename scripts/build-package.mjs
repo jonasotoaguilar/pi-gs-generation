@@ -88,6 +88,52 @@ function rewriteSpecifiers(code, file, emitted) {
   });
 }
 
+// A require the specifier rewrite cannot reach: a template literal, or a dynamic expression
+// carrying a relative literal (for example `require("./" + name)`). A computed absolute path such
+// as the lib seam's `require(libFile(dir, name))` is not a relative specifier and stays allowed.
+function unrewritableRequire(code, fileName) {
+  const source = ts.createSourceFile(fileName, code, ts.ScriptTarget.ESNext, true, ts.ScriptKind.JS);
+  let found = null;
+  const carriesRelativeLiteral = (node) => {
+    let relative = false;
+    const inspect = (child) => {
+      if (relative) return;
+      const text = ts.isStringLiteral(child)
+        || ts.isNoSubstitutionTemplateLiteral(child)
+        || ts.isTemplateHead(child)
+        || ts.isTemplateMiddle(child)
+        || ts.isTemplateTail(child)
+        ? child.text
+        : "";
+      if (text.startsWith("./") || text.startsWith("../")) {
+        relative = true;
+        return;
+      }
+      ts.forEachChild(child, inspect);
+    };
+    inspect(node);
+    return relative;
+  };
+  const visit = (node) => {
+    if (found !== null) return;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require" && node.arguments.length > 0) {
+      const argument = node.arguments[0];
+      if (ts.isStringLiteral(argument)) {
+        // A quoted specifier: rewriteSpecifiers already handled its `.ts` target.
+      } else if (ts.isNoSubstitutionTemplateLiteral(argument) || ts.isTemplateExpression(argument)) {
+        found = node.getText(source);
+        return;
+      } else if (carriesRelativeLiteral(argument)) {
+        found = node.getText(source);
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
 function build() {
   // Nothing may survive from an earlier build: a file whose source was renamed would otherwise ship
   // with no source behind it, and `npm pack` would carry it.
@@ -117,6 +163,10 @@ function build() {
     // import at run time, never a repository path a reader might want.
     for (const leftover of code.matchAll(TS_SPECIFIER)) {
       failures.push(`${source.out}: the output still names ${leftover[2]}, which the published package does not ship`);
+    }
+    const dynamic = unrewritableRequire(code, source.out);
+    if (dynamic !== null) {
+      failures.push(`${source.out}: the output still carries ${dynamic}, a dynamic require this build cannot rewrite; use a quoted static relative specifier such as require("./module.ts")`);
     }
     const target = path.join(ROOT, source.out);
     fs.mkdirSync(path.dirname(target), { recursive: true });

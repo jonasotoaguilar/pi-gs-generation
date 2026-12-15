@@ -2,15 +2,15 @@
 // The `videoGeneration` block in Pi's own settings documents.
 //
 // This module owns no file of this package. The block is one namespaced key, `videoGeneration`,
-// inside Pi's settings document:
-// - global: `<agent dir>/settings.json`, where the agent dir is `PI_CODING_AGENT_DIR` when set,
-//   else `~/.pi/agent`;
-// - project: `<cwd>/.pi/settings.json`, read and written only when Pi reports the project trusted
-//   (`ctx.isProjectTrusted()`).
+// inside Pi's global settings document: `<agent dir>/settings.json`, where the agent dir is
+// `PI_CODING_AGENT_DIR` when set, else `~/.pi/agent`. A project document (`<cwd>/.pi/settings.json`)
+// is still writable through `writeVideoSetting`'s existing API, but it is never read for the
+// selection: the two-scope model (odd/tasks/panel-defects.md L3) is the base default and a session
+// override. No environment variable supplies a setting value.
 //
-// Reading asks the host first: `pi.getSettings()[NAMESPACE]` is the block as Pi itself resolved it.
-// Without that API the two documents are read directly, PROJECT OVER GLOBAL, and an untrusted
-// project document is never opened. No environment variable supplies a setting value.
+// Reading asks the host first: `pi.getSettings()[NAMESPACE]` is the block as Pi itself resolved it;
+// without that API the global document is read directly. The session override (`u`) is merged last,
+// so it wins over the base default for the life of its Pi session and is never written to disk.
 //
 // The block holds one string key per catalog section — `video`, `tts`, `music`, `engine` — and each
 // value must be an option id OF THAT SECTION (`sections.isOption`). A value stored under the wrong
@@ -34,6 +34,9 @@
 //   NAMESPACE, SETTING_KEYS, documentPath
 //   readVideoSettings({ pi, ctx, env, fs })
 //   readVideoSettingScopes({ ctx, env, fs })
+//   setSessionVideoSetting(ctx, key, value)
+//   sessionVideoSettings(ctx)
+//   clearSessionVideoSettings(ctx)
 //   writeVideoSetting({ document, key, value, ctx, env, fs })
 //
 // `fs` is a test seam; production callers omit it. The functions are synchronous and local: nothing
@@ -139,51 +142,90 @@ type SettingsReadOptions = { pi?: any; ctx?: any; env?: NodeJS.ProcessEnv; fs?: 
 // The write takes the same host seams plus the one key and its option value.
 type SettingsWriteOptions = SettingsReadOptions & { document?: string; key?: string; value?: string };
 
-function readFromDocuments({ ctx, env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
+function readFromDocuments({ env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
+  // ONE document: the base default. A project document is not a scope any more (odd/tasks/
+  // panel-defects.md L3), so it is not merged in and cannot override what `d` wrote.
   const global = readRawDocument(documentPath({ document: 'global', env }), fsImpl);
-  const merged = { ...blockFrom(global) };
-  if (projectTrusted(ctx)) {
-    const project = readRawDocument(documentPath({ document: 'project', ctx }), fsImpl);
-    Object.assign(merged, blockFrom(project));
-  }
-  return merged;
+  return { ...blockFrom(global) };
 }
 
-// The stored block, as Pi itself resolved it when `pi.getSettings()` exists, else project over
-// global from the two documents. An unset key is simply absent.
+// THE SESSION'S OWN SELECTION — what `u` (use in session) writes. It lives in this process for the
+// life of the session that chose it and is NEVER written to a settings document: it overrides the base
+// default until the session ends, which is the whole point of the key. Keyed by Pi's session id so two
+// sessions in one process never borrow each other's choice.
+const sessionOverrides = new Map<string, Record<string, string>>();
+
+function sessionKeyOf(ctx) {
+  try {
+    const id = ctx && ctx.sessionManager && typeof ctx.sessionManager.getSessionId === 'function'
+      ? ctx.sessionManager.getSessionId()
+      : '';
+    return typeof id === 'string' ? id : '';
+  } catch {
+    return '';
+  }
+}
+
+function setSessionVideoSetting(ctx, key, value) {
+  validateSetting(key, value);
+  const sessionKey = sessionKeyOf(ctx);
+  if (sessionKey === '') return false;
+  const current = sessionOverrides.get(sessionKey) ?? {};
+  sessionOverrides.set(sessionKey, { ...current, [key]: value });
+  return true;
+}
+
+function sessionVideoSettings(ctx) {
+  const sessionKey = sessionKeyOf(ctx);
+  if (sessionKey === '') return {};
+  const stored = sessionOverrides.get(sessionKey) ?? {};
+  const result = {};
+  for (const key of SETTING_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(stored, key) && isValidValue(key, stored[key])) {
+      result[key] = stored[key];
+    }
+  }
+  return result;
+}
+
+function clearSessionVideoSettings(ctx) {
+  const sessionKey = sessionKeyOf(ctx);
+  return sessionKey === '' ? false : sessionOverrides.delete(sessionKey);
+}
+
+// The stored block, as Pi itself resolved it when `pi.getSettings()` exists, else the global
+// document. The session override is merged over either, so the session always wins. An unset key is
+// simply absent.
 function readVideoSettings({ pi, ctx, env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
+  let stored;
   if (pi && typeof pi.getSettings === 'function') {
     try {
       const hostSettings = pi.getSettings();
-      if (isPlainObject(hostSettings)) return blockFrom(hostSettings);
+      if (isPlainObject(hostSettings)) stored = blockFrom(hostSettings);
     } catch {
       /* fall through to the documents, which Pi also owns */
     }
   }
-  return readFromDocuments({ ctx, env, fs: fsImpl });
+  if (stored === undefined) stored = readFromDocuments({ env, fs: fsImpl });
+  return { ...stored, ...sessionVideoSettings(ctx) };
 }
 
 /**
- * The document that stores each key, on its own: `{ video: 'global' | 'project', … }`.
+ * The scope that supplies each key, on its own: `{ video: 'global' | 'session', … }`.
  *
  * The merged read above answers the VALUE, never where it came from, and `/video-generation`'s
- * header has to say which document supplied the default. This is the smallest read that answers
- * that: each document is read by itself, a key the trusted project document holds is `project`,
- * anything else the global document holds is `global`, and a key neither document holds (or a value
- * that is not an option of its section) is absent — a scope is never guessed. The merge itself is
- * untouched, so nothing here can change which value a caller reads.
- *
- * A host that answers the merged block itself (`pi.getSettings()`) is not consulted: that block does
- * not say which document a key lives in, and this read states nothing it cannot prove.
+ * header has to say which scope supplied the default. This is the smallest read that answers that:
+ * the global document supplies `global`, the session override supplies `session`, and a key neither
+ * holds (or a value that is not an option of its section) is absent — a scope is never guessed. A
+ * project document is never a scope (L3). A host that answers the merged block itself
+ * (`pi.getSettings()`) is not consulted: that block does not say where a key lives.
  */
 function readVideoSettingScopes({ ctx, env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
   const scopes = {};
   const global = blockFrom(readRawDocument(documentPath({ document: 'global', env }), fsImpl));
   for (const key of Object.keys(global)) scopes[key] = 'global';
-  if (projectTrusted(ctx)) {
-    const project = blockFrom(readRawDocument(documentPath({ document: 'project', ctx }), fsImpl));
-    for (const key of Object.keys(project)) scopes[key] = 'project';
-  }
+  const session = sessionVideoSettings(ctx);
+  for (const key of Object.keys(session)) scopes[key] = 'session';
   return scopes;
 }
 
@@ -420,8 +462,11 @@ function writeVideoSetting({ document = 'global', key, value, ctx, env, fs: fsIm
 module.exports = {
   NAMESPACE,
   SETTING_KEYS,
+  clearSessionVideoSettings,
   documentPath,
   readVideoSettingScopes,
   readVideoSettings,
+  sessionVideoSettings,
+  setSessionVideoSetting,
   writeVideoSetting,
 };
