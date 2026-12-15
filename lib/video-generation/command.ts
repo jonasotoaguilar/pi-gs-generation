@@ -3,29 +3,27 @@
 //
 // What the person sees, in this order:
 //   1. the four sections of `sections.ts` — `video`, `tts`, `music`, `engine` — in catalog order,
-//      each as ONE header line above the list stating the option in effect and the document it comes
-//      from (`video: pexels · project`, or `video: not chosen`), then the detected GPU as one
-//      read-only line, and the list of section names with that option's state (`ready`, `no key`,
-//      `not installed`, `checking…`);
+//      each as ONE header line above the list stating the option label in effect and its scope
+//      (`video: Pexels · default`, `video: Wan 2.1 1.3B · Q4_K_M · session`, or `video: not chosen`),
+//      then the detected GPU as one read-only line, and the list of section names with that option's
+//      state (`ready`, `no key`, `not installed`, `checking…`);
 //   2. the options of the chosen section, each with its label and its state — a Wan pool row also
 //      states its download size and whether it fits in the detected memory — under ONE header line
 //      stating that section's saved value and scope. No row carries a `[global default]` /
-//      `[project default]` bracket: the header already says which document it is.
+//      `[project default]` bracket: the header already says which scope supplies it.
 //
-// The keys are the person's own choice: `d` writes the option as the GLOBAL default, `s` as this
-// PROJECT's default, `enter` opens a section and then does what the row's state needs, and `escape`
-// goes BACK one level — from a section's options to the section list, and only from the section list
-// out of the panel — so each footer says what it does (`esc back`, `esc close`). An API option with
-// no key does not print an error: it hands off to Pi's own `/login` for THAT provider, the way
-// `/image-generation` does, and says nothing about it. A local option that is not
-// installed is installed after a confirmation stating its size and its licence; a local option with
-// no pinned catalog entry says so in ONE fixed sentence and installs nothing; a ready option needs
-// nothing, so `enter` on it is silent. A default that is not `ready` is refused with ONE fixed
-// sentence naming what to do first, and a project write is refused by `settings.ts` itself while Pi
-// does not trust the project — this command states that module's own sentence and writes nothing of
-// its own. Every refusal an `enter` raises is ALSO a line inside the panel, under the list, so it
-// cannot look like nothing happened, and no notice or sentence repeats a fact the frame
-// already carries.
+// The keys are the person's own choice: `d` writes the option as the base default (global document),
+// `u` keeps the option for this session only and writes no document, `enter` opens a section and then
+// does what the row's state needs, and `escape` goes BACK one level — from a section's options to the
+// section list, and only from the section list out of the panel — so each footer says what it does
+// (`esc back`, `esc close`). An API option with no key does not print an error: it hands off to Pi's
+// own `/login` for THAT provider, the way `/image-generation` does, and says nothing about it. A
+// local option that is not installed is installed after a confirmation stating its size and its
+// licence; a local option with no pinned catalog entry says so in ONE fixed sentence and installs
+// nothing; a ready option needs nothing, so `enter` on it is silent. A default that is not `ready` is
+// refused with ONE fixed sentence naming what to do first. Every refusal an `enter` raises is ALSO a
+// line inside the panel, under the list, so it cannot look like nothing happened, and no notice or
+// sentence repeats a fact the frame already carries.
 //
 // The first run is not a second rule: when a section has no stored choice, the FIRST ready
 // option in catalog order becomes the global default. That is `resolve.preflight`, run ONCE for
@@ -73,11 +71,12 @@
 //
 // Contracts a caller may rely on:
 // - `readSettings()` answers `{global, effective, scope}`: the global document's own block, the merged
-//   block project over global that `settings.readVideoSettings` already resolves, and the document
-//   each key was stored in (`settings.readVideoSettingScopes`). A reader that answers no `scope`
-//   simply draws no scope suffix.
+//   block `settings.readVideoSettings` already resolves (with the session override), and the scope
+//   each key came from (`settings.readVideoSettingScopes`: `global` or `session`). A reader that
+//   answers no `scope` simply draws no scope suffix.
 // - `writeSetting(entry)` is exactly `settings.writeVideoSetting`'s argument —
 //   `{document, key, value}` — so a caller cannot widen the write to another document.
+// - `setSession(key, value)` is the in-process session override (`u`): it never writes a document.
 // - `installer.confirmation(optionId)` answers `{lines: string[], mode, command?, phase?}` with the
 //   size and the licence of what will be downloaded, or the exact engine command, and `null`/a throw
 //   when there is nothing it can install; `installer.install(optionId, {signal, onProgress})`
@@ -116,10 +115,11 @@ const wanInstall = require('./wan/install.ts');
 
 const COMMAND_NAME = 'video-generation';
 const PANEL_TITLE = 'Video generation';
-const DESCRIPTION = 'Choose the video, text to speech, music and render engine options: install a local one or open /login for a key, then press d for the global default or s for this project default';
+const DESCRIPTION = 'Choose the video, text to speech, music and render engine options: install a local one or open /login for a key, then press d to make it the default or u to use it in this session';
 
-// The host's own binding for a key, in the order the panel asks them. `d` and `s` are this command's
-// letters and have no binding of their own; they are matched from the raw bytes only.
+// The host's own binding for a key, in the order the panel asks them. `d` and `u` are this command's
+// letters and have no binding of their own; they are matched through pi-tui's key helper (so Kitty
+// CSI-u works) with the raw bytes as the fallback.
 const KEY_BINDINGS = Object.freeze({
   up: 'tui.select.up',
   down: 'tui.select.down',
@@ -134,8 +134,8 @@ const RAW_KEYS = Object.freeze({
   down: Object.freeze(['\u001b[B', '\u001bOB', 'j']),
   confirm: Object.freeze(['\r', '\n']),
   cancel: Object.freeze(['\u001b', '\u0003']),
-  global: Object.freeze(['d']),
-  project: Object.freeze(['s']),
+  default: Object.freeze(['d']),
+  session: Object.freeze(['u']),
 });
 
 // The one byte the install progress overlay answers; it advertises exactly this key and no other.
@@ -183,16 +183,16 @@ const LEGENDS = Object.freeze({
   options: Object.freeze([
     Object.freeze({ key: '↑↓', text: '↑↓ move', short: '↑↓', priority: 60 }),
     Object.freeze({ key: 'enter', text: 'enter install/configure', short: 'enter', priority: 50 }),
-    Object.freeze({ key: 'd', text: 'd global', short: 'd global', priority: 40 }),
-    Object.freeze({ key: 's', text: 's project', short: 's project', priority: 30 }),
+    Object.freeze({ key: 'd', text: 'd make default', short: 'd default', priority: 40 }),
+    Object.freeze({ key: 'u', text: 'u use in session', short: 'u session', priority: 30 }),
     Object.freeze({ key: 'esc', text: 'esc back', short: 'esc back', priority: 70 }),
   ]),
 });
 
 // The four actions of the fallback's third step, in the order a person reads them.
 const ACTIONS = Object.freeze([
-  'Set as global default',
-  'Set as project default',
+  'Set as default',
+  'Use in session',
   'Install or configure',
   'Cancel',
 ]);
@@ -257,8 +257,8 @@ function childTail(outcome) {
 const MESSAGES = Object.freeze({
   picker_failed: 'video-generation could not show its picker; nothing was changed.',
   not_ready: (label, state) => {
-    if (state === 'no key') return `Run /login for ${label}, then press d or s; nothing was changed.`;
-    if (state === 'not installed') return `Install ${label} with Enter, then press d or s; nothing was changed.`;
+    if (state === 'no key') return `Run /login for ${label}, then press d or u; nothing was changed.`;
+    if (state === 'not installed') return `Install ${label} with Enter, then press d or u; nothing was changed.`;
     return `${label} answered no readiness state, so it cannot be the default; nothing was changed.`;
   },
   not_configured: (label) => `${label} answered no readiness state, so there is nothing to configure; nothing was changed.`,
@@ -284,8 +284,8 @@ const MESSAGES = Object.freeze({
   },
   cancelled: 'Installation cancelled; nothing was installed.',
   no_pinned: (label) => `No pinned download exists for ${label}, so nothing was installed.`,
-  global_saved: (key, label) => `Saved ${key} = ${label} as the global default.`,
-  project_saved: (key, label) => `Saved ${key} = ${label} as this project default.`,
+  global_saved: (key, label) => `Saved ${key} = ${label} as the default.`,
+  session_saved: (key, label) => `Using ${key} = ${label} in this session.`,
   write_failed: 'The default could not be saved; nothing was changed.',
   // The first run writes one section at a time and stops at the first refusal, so the sections before
   // it ARE stored. This sentence is the `d`/`s` one above with the truth it cannot state there.
@@ -351,11 +351,17 @@ function reloadSettings(session) {
   }
 }
 
-// The document that supplied a section's stored value, or `null` when the host cannot say. It is
-// read fresh with the settings, so a `d` or `s` write moves the suffix with the value.
+// The scope that supplied a section's stored value, or `null` when the host cannot say. It is
+// read fresh with the settings, so a `d` or `u` choice moves the suffix with the value.
 function scopeOf(session, key) {
   const scope = session.settings.scope[key];
-  return scope === 'global' || scope === 'project' ? scope : null;
+  return scope === 'global' || scope === 'session' ? scope : null;
+}
+
+// The word the header uses for a scope: the base default is `default` (the owner's word, never
+// `global`), the session's own choice is `session`.
+function scopeWord(scope) {
+  return scope === 'session' ? 'session' : 'default';
 }
 
 // One readiness answer, from the injected probe, narrowed to the four states. A probe that throws
@@ -446,9 +452,9 @@ function stateRole(state) {
 }
 
 // The actions in the order BOTH passes ask them, so a key resolved by the host's own bindings and
-// the same key resolved from the raw bytes reach the same action. `d` and `s` are this command's
+// the same key resolved from the raw bytes reach the same action. `d` and `u` are this command's
 // letters and have no binding of their own.
-const ACTIONS_ORDER = Object.freeze(['cancel', 'up', 'down', 'confirm', 'global', 'project']);
+const ACTIONS_ORDER = Object.freeze(['cancel', 'up', 'down', 'confirm', 'default', 'session']);
 
 // The action the host's own manager names for this key, or `null` when it names none. An absent,
 // partial or throwing manager answers nothing here, and the raw bytes below still drive the panel.
@@ -467,12 +473,43 @@ function boundAction(keybindings, data) {
   return null;
 }
 
+// The toolkit's own key helpers, when the host is the real Pi TUI: `matchesKey` resolves Kitty
+// CSI-u sequences and `isKeyRelease` tells a key-up event from the press that acts.
+function tuiHelpers() {
+  try {
+    // A declared host peer (`package.json` peerDependencies), loaded lazily so a host without the
+    // real TUI keeps the raw-byte fallback.
+    const tui = require('@earendil-works/pi-tui');
+    return tui !== null && typeof tui === 'object' ? tui : null;
+  } catch {
+    return null;
+  }
+}
+
+// True when `data` matches one of the named keys: pi-tui's matcher first, then the raw bytes this
+// module knows for a host without that helper.
+function keyMatches(data, names) {
+  const helpers = tuiHelpers();
+  for (const name of names) {
+    try {
+      if (helpers && typeof helpers.matchesKey === 'function' && helpers.matchesKey(data, name)) return true;
+    } catch {
+      // A hostile matcher falls through to the raw sequence.
+    }
+    const raw = name === 'd' ? RAW_KEYS.default : name === 'u' ? RAW_KEYS.session : null;
+    if (Array.isArray(raw) && raw.includes(data)) return true;
+  }
+  return false;
+}
+
 // The action the raw bytes name for this key, or `null` when they name none.
 function rawAction(data) {
   for (const name of ACTIONS_ORDER) {
     const raw = RAW_KEYS[name];
     if (Array.isArray(raw) && raw.includes(data)) return name;
   }
+  if (keyMatches(data, ['d'])) return 'default';
+  if (keyMatches(data, ['u'])) return 'session';
   return null;
 }
 
@@ -487,8 +524,15 @@ function resolveAction(keybindings, data) {
 
 // A Kitty key-RELEASE event repeats a key that already acted when it was pressed, so it is dropped
 // instead of acting twice. Bracketed paste is never a release, even when it holds the same bytes.
+// pi-tui's own `isKeyRelease` answers first; the byte marks stay as the fallback.
 function isReleaseEvent(data) {
   if (data.includes('\u001b[200~')) return false;
+  const helpers = tuiHelpers();
+  try {
+    if (helpers && typeof helpers.isKeyRelease === 'function' && helpers.isKeyRelease(data) === true) return true;
+  } catch {
+    // A hostile helper never claims a release.
+  }
   if (data.includes(':3u') || data.includes(':3~')) return true;
   return [':3A', ':3B', ':3C', ':3D', ':3H', ':3F', ':3P', ':3Q', ':3S'].some((mark) => data.includes(mark));
 }
@@ -547,10 +591,10 @@ function chosenOption(section, settingsBlock) {
   return section.options.find((option) => option.id === optionId) ?? null;
 }
 
-// The saved default of one section as the parts a HEADER line paints: the section key, the
-// option id exactly as the catalog and a settings document spell it, and the document that holds it
-// (`video: pexels · project`). A section with nothing stored reads `video: not chosen`, and a host
-// that cannot say which document holds a value states the value alone — never a guessed scope.
+// The saved default of one section as the parts a HEADER line paints: the section key, the option
+// label the list shows, and the scope that supplies it (`video: Pexels · default`,
+// `video: Wan 2.1 1.3B · Q4_K_M · session`). A section with nothing stored reads `video: not chosen`,
+// and a host that cannot say which scope holds a value states the value alone — never a guessed one.
 function savedFacts(session, section) {
   return {
     option: chosenOption(section, session.settings.effective),
@@ -565,17 +609,17 @@ function savedRowParts(session, section) {
     parts.push(['value', NOT_CHOSEN]);
     return parts;
   }
-  parts.push(['value', option.id]);
-  if (scope !== null) parts.push(['label', SEPARATOR], ['label', scope]);
+  parts.push(['value', option.label]);
+  if (scope !== null) parts.push(['label', SEPARATOR], ['label', scopeWord(scope)]);
   return parts;
 }
 
 // The same facts as ONE plain string, for the `select` fallback, which has no header row to draw
-// them in: `pexels · project`, or `not chosen`.
+// them in: `Pexels · default`, or `not chosen`.
 function savedText(session, section) {
   const { option, scope } = savedFacts(session, section);
   if (option === null) return NOT_CHOSEN;
-  return scope === null ? option.id : `${option.id}${SEPARATOR}${scope}`;
+  return scope === null ? option.label : `${option.label}${SEPARATOR}${scopeWord(scope)}`;
 }
 
 // One section row as the parts a frame paints: the section name and the state of the option in
@@ -637,26 +681,47 @@ function loginCommandOf(session, option) {
   return id === '' ? '' : `${LOGIN_COMMAND}${id}`;
 }
 
-// `d` and `s`. The write is the one `settings.writeVideoSetting` argument, so the section key, the
-// option validation and the untrusted-project refusal stay that module's; a refusal it raised is
+// `d` — make default. The write is the one `settings.writeVideoSetting` argument, so the section
+// key, the option validation and every document refusal stay that module's; a refusal it raised is
 // shown with its own fixed sentence and nothing else is written.
-async function saveDefault(session, section, option, documentName) {
+async function saveDefault(session, section, option) {
   const state = stateOfOption(session, option);
   if (state !== 'ready') {
     session.notify(MESSAGES.not_ready(option.label, state), 'error');
     return false;
   }
   try {
-    await session.deps.writeSetting({ document: documentName, key: section.id, value: option.id });
+    await session.deps.writeSetting({ document: 'global', key: section.id, value: option.id });
   } catch (error) {
     session.notify(error instanceof WorkspaceError ? error.message : MESSAGES.write_failed, 'error');
     return false;
   }
   reloadSettings(session);
   // The header reads the saved value and its scope, so the save is not also a chat line.
-  notifyWithoutPanel(session, documentName === 'global'
-    ? MESSAGES.global_saved(section.id, option.label)
-    : MESSAGES.project_saved(section.id, option.label));
+  notifyWithoutPanel(session, MESSAGES.global_saved(section.id, option.label));
+  return true;
+}
+
+// `u` — use in session. The same readiness rule as `d`, but the choice lives in the process for this
+// session only and writes NO settings document.
+async function saveInSession(session, section, option) {
+  const state = stateOfOption(session, option);
+  if (state !== 'ready') {
+    session.notify(MESSAGES.not_ready(option.label, state), 'error');
+    return false;
+  }
+  try {
+    const saved = await session.deps.setSession(section.id, option.id);
+    if (saved === false) {
+      session.notify(MESSAGES.write_failed, 'error');
+      return false;
+    }
+  } catch (error) {
+    session.notify(error instanceof WorkspaceError ? error.message : MESSAGES.write_failed, 'error');
+    return false;
+  }
+  reloadSettings(session);
+  notifyWithoutPanel(session, MESSAGES.session_saved(section.id, option.label));
   return true;
 }
 
@@ -1054,11 +1119,11 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
     // The two default keys belong to an option row: on the section screen there is no option to
     // write yet, and a section is not an option.
     if (view.screen !== 'options') return;
-    if (action === 'global') {
-      act(() => saveDefault(session, currentSection(), currentOption(), 'global'));
+    if (action === 'default') {
+      act(() => saveDefault(session, currentSection(), currentOption()));
       return;
     }
-    if (action === 'project') act(() => saveDefault(session, currentSection(), currentOption(), 'project'));
+    if (action === 'session') act(() => saveInSession(session, currentSection(), currentOption()));
   }
 
   return { render, handleInput, invalidate };
@@ -1103,8 +1168,8 @@ async function runSelectFallback(session) {
   if (actionIndex === null) return { ok: true, cancelled: true };
   const action = ACTIONS[actionIndex];
 
-  if (action === ACTIONS[0]) await saveDefault(session, section, option, 'global');
-  else if (action === ACTIONS[1]) await saveDefault(session, section, option, 'project');
+  if (action === ACTIONS[0]) await saveDefault(session, section, option);
+  else if (action === ACTIONS[1]) await saveInSession(session, section, option);
   else if (action === ACTIONS[2]) await configureOption(session, section, option, () => {});
   return { ok: true, cancelled: false };
 }
@@ -1369,16 +1434,17 @@ function createInstaller({ installRoot, catalog, fetchImpl, platform, resolveEng
   };
 }
 
-// The dependencies of one invocation, from the real modules of this slice. The global block is read
-// from Pi's global document on its own (no host view, no project document), and the effective one
-// through `settings.readVideoSettings`, which is the host's merged view when Pi offers it.
+// The dependencies of one invocation, from the real modules of this slice. The global block is the
+// stored base default with NO session override, the effective one goes through
+// `settings.readVideoSettings` (which merges the session choice over the host view or document), and
+// the scope map says whether the base default or the session supplied each key. `setSession` is the
+// in-process override `u` writes; it touches no settings document.
 // The host seams one invocation reads: Pi's own context, the host object (for `getSettings`), the
 // environment and the engine resolver a suite replaces.
 type CommandDepsSeam = { ctx?: any; pi?: any; env?: NodeJS.ProcessEnv; resolveEngine?: () => Promise<any> };
 
 function createVideoCommandDeps({ ctx, pi, env = process.env, resolveEngine }: CommandDepsSeam = {}) {
   const live = isPlainObject(ctx) ? ctx : {};
-  const globalOnly = { ...live, isProjectTrusted: () => false };
   const roots = videoRoots({ ctx: live, env });
   const run = createRunner();
   const readiness = createReadiness({
@@ -1388,13 +1454,12 @@ function createVideoCommandDeps({ ctx, pi, env = process.env, resolveEngine }: C
   });
   return {
     readSettings: () => ({
-      global: settings.readVideoSettings({ ctx: globalOnly, env }),
+      global: settings.readVideoSettings({ env }),
       effective: settings.readVideoSettings({ pi, ctx: live, env }),
-      // Which document holds each key, read from the two documents on their own. The merge
-      // above is untouched, so this can only say where a value came from.
       scope: settings.readVideoSettingScopes({ ctx: live, env }),
     }),
     writeSetting: (entry) => settings.writeVideoSetting({ ...entry, ctx: live, env }),
+    setSession: (key, value) => settings.setSessionVideoSetting(live, key, value),
     // The panel's own probe: OFFLINE, so the HyperFrames branch asks its doctor not to fetch the
     // package. The tools keep calling `readiness.probe(optionId)` with no second argument.
     probe: (optionId) => readiness.probe(optionId, { offline: true }),
