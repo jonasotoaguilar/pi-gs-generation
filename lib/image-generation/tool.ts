@@ -933,10 +933,26 @@ function readRequest(params): RequestedImage | ToolRefusal {
 }
 
 // The same module reach, without the refusal: registration must survive a build that lacks the
-// roster or the settings module, and an invocation there answers the no-provider refusal.
+// roster or the settings module, and an invocation there answers the no-provider refusal. Every
+// specifier is quoted and static so the package build rewrites it to the emitted file's extension.
+const OPTIONAL_MODULE_LOADERS = Object.freeze({
+  "settings.ts": () => require("./settings.ts"),
+  "selection.ts": () => require("./selection.ts"),
+  "providers/index.ts": () => require("./providers/index.ts"),
+  "subscription.ts": () => require("./subscription.ts"),
+  "auth.ts": () => require("./auth.ts"),
+  "alpha.ts": () => require("./alpha.ts"),
+  "local/runtime.ts": () => require("./local/runtime.ts"),
+  "local/runtime-install.ts": () => require("./local/runtime-install.ts"),
+  "local/store.ts": () => require("./local/store.ts"),
+  "local/catalog.ts": () => require("./local/catalog.ts"),
+});
+
 function optionalModule(name) {
+  const load = Object.prototype.hasOwnProperty.call(OPTIONAL_MODULE_LOADERS, name) ? OPTIONAL_MODULE_LOADERS[name] : null;
+  if (load === null) return null;
   try {
-    const module = require(`./${name}`);
+    const module = load();
     if (module !== null && typeof module === "object") return module;
   } catch {
     /* a build without it keeps the subscription value */
