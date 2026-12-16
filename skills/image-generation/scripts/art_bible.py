@@ -8,7 +8,9 @@ version and appends a revision so the manifest can tell which assets were made u
 
 The asset-bearing lists are `characters`, `environments` and `subjects`; the game sections
 `architecture` and `animation` are optional, and a document must carry at least one of the three
-lists, which `validate` enforces with one clear error.
+lists, which `validate` enforces with one clear error. Style and art direction are required fields,
+so a minimal single-image bible cannot skip them; `technical.key_colour` is required only for
+`chroma_key`, and `technical.naming`/`technical.pivots` only for a game project.
 
 The prompt is composed in one fixed block order — USE CASE, ASSET, VIEW, STYLE LOCK, SUBJECT,
 LOCKS, DELTA, EXCLUDE — and the style lock and the exclude list are copied verbatim from
@@ -60,6 +62,12 @@ def validate_node(value, schema, path, errors):
         if known and not any(TYPE_CHECKS[name](value) for name in known):
             errors.append("%s: expected %s" % (path or "bible", " or ".join(allowed)))
             return
+    if "const" in schema:
+        expected = schema["const"]
+        if not (value == expected and (not isinstance(expected, bool) or isinstance(value, bool))):
+            errors.append(
+                "%s: %s is not %s" % (path or "bible", json.dumps(value), json.dumps(expected))
+            )
     if "enum" in schema:
         choices = schema["enum"]
         matches = any(
@@ -106,6 +114,24 @@ def validate_node(value, schema, path, errors):
                     seen.append(item)
         if "minItems" in schema and len(value) < schema["minItems"]:
             errors.append("%s: needs at least %d items" % (path or "bible", schema["minItems"]))
+    if "allOf" in schema:
+        for branch in schema["allOf"]:
+            validate_node(value, branch, path, errors)
+    if "anyOf" in schema:
+        matches = 0
+        for branch in schema["anyOf"]:
+            branch_errors = []
+            validate_node(value, branch, path, branch_errors)
+            if not branch_errors:
+                matches += 1
+        if matches == 0:
+            errors.append("%s: does not match any allowed form" % (path or "bible"))
+    if "if" in schema:
+        probe_errors = []
+        validate_node(value, schema["if"], path, probe_errors)
+        branch = schema.get("then") if not probe_errors else schema.get("else")
+        if branch is not None:
+            validate_node(value, branch, path, errors)
 
 
 def resolve_reference(reference, bible_path):
@@ -242,10 +268,11 @@ def compose_prompt(bible, asset_id, delta):
         subject = ["SUBJECT", subject_line(entry)]
     view = ["VIEW", views]
     style_lock = ["STYLE LOCK", locks["style_lock"]]
-    locks_parts = [
-        "canvas %s" % technical["canvas"],
-        "background %s (key %s)" % (technical["background"], technical["key_colour"]),
-    ]
+    locks_parts = ["canvas %s" % technical["canvas"]]
+    if technical.get("key_colour"):
+        locks_parts.append("background %s (key %s)" % (technical["background"], technical["key_colour"]))
+    else:
+        locks_parts.append("background %s" % technical["background"])
     if animation is not None:
         locks_parts.extend(
             [
@@ -255,7 +282,8 @@ def compose_prompt(bible, asset_id, delta):
                 "loop policy %s" % animation["loop_policy"],
             ]
         )
-    locks_parts.append("naming %s" % technical["naming"])
+    if technical.get("naming"):
+        locks_parts.append("naming %s" % technical["naming"])
     locks_block = ["LOCKS", "; ".join(locks_parts)]
     delta_block = ["DELTA", delta or "(none)"]
     exclude = ["EXCLUDE", locks["exclude"]]

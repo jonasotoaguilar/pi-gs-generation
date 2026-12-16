@@ -10,22 +10,53 @@
     "pitch": "A calm developer tool brand: one mark that still reads as a six-armed aster at 16 px.",
     "genre": "product identity system",
     "tone": "calm, precise, a little warm",
-    "pillars": ["one legible mark", "two flat tones and one highlight", "the same mark from 16 px to 1024 px"],
-    "reference_works": ["Dieter Rams' ten principles (restraint only)"],
-    "avoid": ["gradients", "bevels", "drop shadows", "photorealistic texture", "lens flare"]
+    "pillars": [
+      "one legible mark",
+      "two flat tones and one highlight",
+      "the same mark from 16 px to 1024 px"
+    ],
+    "reference_works": [
+      "Dieter Rams' ten principles (restraint only)"
+    ],
+    "avoid": [
+      "gradients",
+      "bevels",
+      "drop shadows",
+      "photorealistic texture",
+      "lens flare"
+    ]
   },
   "style": {
-    "render": "vector",
+    "render": "flat",
+    "art_direction": "flat vector look (raster)",
+    "medium": "flat vector-look raster on a 24 px optical grid, 1024 px master",
+    "composition": "one centred mark on a square tile, generous margin, whole mark inside the middle two thirds",
+    "detail_level": "minimal: one mark, two flat fills and one hard highlight; legible at 16 px",
     "palette": [
-      { "role": "ink", "hex": "#0E1B2A" },
-      { "role": "mid", "hex": "#2F6FED" },
-      { "role": "accent", "hex": "#F5B700" }
+      {
+        "role": "ink",
+        "hex": "#0E1B2A"
+      },
+      {
+        "role": "mid",
+        "hex": "#2F6FED"
+      },
+      {
+        "role": "accent",
+        "hex": "#F5B700"
+      }
     ],
+    "palette_scheme": "limited 3-role palette, 70/20/10: deep ink field 70, mid mark 20, accent 10",
     "shape_language": "rounded squares and even six-armed stars, one mark per subject",
     "line_weight": "2 px at 24 px, scaling with the optical size",
     "shading": "two flat fills plus one hard highlight, no gradient",
     "lighting_direction": "top-left",
-    "materials": ["flat fill", "hard highlight"],
+    "texture": "flat fill, no grain",
+    "mood": "calm, precise, a little warm",
+    "materials": [
+      "flat fill",
+      "hard highlight"
+    ],
     "projection": "front-on, no perspective",
     "camera": "orthographic",
     "pixel_grid": "no pixel grid: one 24 px optical grid for the small sizes",
@@ -35,12 +66,22 @@
   "subjects": [
     {
       "id": "aster-app-icon",
-      "kind": "icon-family",
+      "kind": "brand",
       "brief": "one app icon family: a rounded square mark with a six-armed aster star, drawn on a 24 px optical grid and legible down to 16 px",
-      "palette": ["#0E1B2A", "#2F6FED", "#F5B700"],
+      "palette": [
+        "#0E1B2A",
+        "#2F6FED",
+        "#F5B700"
+      ],
       "shape": "rounded square with a 4 px corner radius at 24 px, one centred six-armed aster with even arms",
-      "materials": ["flat fill", "one hard highlight"],
-      "required_views": ["primary", "monochrome"],
+      "materials": [
+        "flat fill",
+        "one hard highlight"
+      ],
+      "required_views": [
+        "primary",
+        "monochrome"
+      ],
       "identity_recap": "the Aster mark: a rounded square tile in deep blue with a six-armed amber aster centred in it"
     }
   ],
@@ -56,7 +97,7 @@
     }
   },
   "locks": {
-    "style_lock": "flat vector mark on one 24 px optical grid, two flat fills plus one hard highlight, top-left light, the three-colour project palette only, no gradient, no bevel, no drop shadow, no text",
+    "style_lock": "flat vector-look raster mark on one 24 px optical grid, two flat fills plus one hard highlight, top-left light, the three-colour project palette only, no gradient, no bevel, no drop shadow, no text",
     "exclude": "photorealism, 3D render, smooth gradients, bevel, drop shadow, lens flare, blurry edges, watermark, text, more than one mark per tile"
   }
 }

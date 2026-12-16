@@ -1,173 +1,123 @@
-# The project art bible: the design stage
+# The project art bible
 
-What this is for: turning an idea into the locked decisions every asset of one project is generated from, and holding those decisions in one file so a sprite drawn in week six matches the one drawn in week one. Open it when the project has no `art/art-bible.json`, when a subject, character, environment or style decision enters the project, when something must stay consistent across many images, or when the person asks why two assets look like they came from different projects.
+Read when there is no `art/art-bible.json`, when a subject/character/environment/style decision enters the project, when consistency across images matters, or when two assets look like they came from different projects.
 
-The file is `art/art-bible.json` in the person's project — never in this package. Its schema is `skills/image-generation/assets/art-bible.schema.json` and its starting point `art-bible.template.json`, which is a game example: a project that is not a game replaces its asset-bearing lists with `subjects[]`. Commands and gates live in `SKILL.md`; this file owns what goes INTO each field, the order to decide them in, and when a decision may change.
+The file is `art/art-bible.json` in the person's project — never this package. Schema: `skills/image-generation/assets/art-bible.schema.json`. Templates: `art-bible.template.minimal.json` (one simple image), `art-bible.template.json` (game project), `art-bible.template-brand.json` (brand/project). A document must carry at least one asset-bearing list — `characters`, `environments` or `subjects` — and `art_bible.py validate` refuses one that carries none; the game sections are optional.
 
-A document must carry at least one asset-bearing list — `characters`, `environments` or `subjects` — and `art_bible.py validate` refuses one that carries none. The game sections are optional from top to bottom.
+Script convention: `python3 "$SKILL/scripts/<name>.py"` run from the project root; exit 0 passes, 1 fails a check, 2 is usage/missing file, 4 ran but published nothing. `art_bible.py` has `init`, `validate`, `prompt`, `bump`; `validate --strict` turns a missing `hero_ref` into an error; exit 1 means fix the bible, not the prompt. Never use `--force` to make a failure disappear.
+
+## Minimal single image vs project contract
+
+| Contract | What it carries | When |
+| --- | --- | --- |
+| Minimal | `version`, `revisions`, `concept`, `style` required fields, `technical` canvas/format/background, `locks`, one `subjects[]` entry | One simple image; no game sections, `key_colour` only if `chroma_key`, no naming/pivots |
+| Project | The same plus real character/environment/subject lists, game `architecture`/`animation` when relevant, `technical.naming`/`pivots` for a game, `hero_ref` once approved | A set, sequence, game or brand project |
+
+A manifest and prompt file are only needed for reproducing/editing/project/set work, not for one simple image (`references/reproducibility.md`). Style and art direction are required in both contracts so an image cannot be generated without a direction.
 
 ## Order of work
 
-Design in this order, and do not start at the end: concept → visual style → the asset-bearing list → the game sections, when there are any → technical contract → locks. Each step constrains the next, and a style decision made after ten assets exist costs ten regenerations.
+concept → visual style/art direction → asset-bearing list → game sections (when any) → technical contract → locks. Each step constrains the next; a style decision after ten assets costs ten regenerations. The closer a decision sits to what a person sees every frame (silhouette, palette, scale), the earlier it is fixed; details a model can vary freely stay out of the bible on purpose.
 
-Which list you start from depends on the project, and nothing else in this file is a prerequisite for it:
-
-| The project | The lists it carries | Sections it skips |
+| Project | Lists it carries | Sections it skips |
 | --- | --- | --- |
-| Not a game: a brand, a site, an icon set, a product, an illustration | `subjects[]` | `characters`, `environments`, `architecture`, `animation` |
-| A game | `characters[]` and `environments[]` for its cast and its places, `subjects[]` for the objects that are their own subject | none |
-| A game whose objects are all composed from their places | `characters[]` and `environments[]` | `subjects` |
-
-The rule behind the order: the closer a decision sits to the surface a person sees every frame (silhouette, palette, scale), the earlier it must be fixed. Everything a model can vary freely (a detail on a belt, a crack in a wall) is left out of the bible on purpose.
+| Not a game: brand, site, icon set, product, illustration | `subjects[]` | `characters`, `environments`, `architecture`, `animation` |
+| A game | `characters[]` + `environments[]`, plus `subjects[]` for objects that are their own subject | none |
+| A game whose objects are all composed from places | `characters[]` + `environments[]` | `subjects` |
 
 ## Concept and pillars
 
-Ask: what is this project in one sentence, what genre or category and camera, what three feelings should a finished image produce, which three published works are the closest reference and which one thing is borrowed from each, and what must this project never look like.
+Ask: what is this project in one sentence, genre/category and camera, three feelings a finished image should produce, three closest reference works and what is borrowed from each, and what must it never look like.
 
-Decide: a pitch that fits in one line, a tone in adjectives rather than nouns, three pillars where each is a rule a future asset can fail, and an explicit avoid list — the avoid list becomes half of every prompt's exclusion block, so it must name failure modes ("photorealistic skin", "lens flare"), not genres.
+Decide: one-line `pitch`; `tone` in adjectives; three `pillars` each a rule a future asset can fail; explicit `avoid` naming failure modes ("photorealistic skin", "lens flare"), not genres — avoid becomes half of every exclusion block.
 
-Fields: `concept.pitch`, `concept.genre`, `concept.tone`, `concept.pillars[]`, `concept.reference_works[]`, `concept.avoid[]`.
+Fields: `concept.pitch`, `genre`, `tone`, `pillars[]`, `reference_works[]`, `avoid[]`. Example: pitch "a lamplighter climbs a dark tower one lamp at a time"; pillars "climb the light", "readable silhouettes", "two flat tones and one highlight".
 
-Example: pitch "a lamplighter climbs a dark tower one lamp at a time"; pillars "climb the light", "readable silhouettes", "two flat tones and one highlight"; avoid "photorealistic textures", "depth of field".
+## Visual style and art direction (required)
 
-## Visual style definition
+Ask: which named style/direction (`references/styles-and-direction.md`), medium, composition, detail level, palette roles and scheme, shape language, line weight, shading, lighting direction, texture, mood, projection/camera, pixel grid/resolution and scale unit. These are the deterministic direction; the schema refuses a bible without the required ones.
 
-Ask: is this pixel art, high-definition raster, painted, or vector-flat (this decides whether a pixel grid exists at all); how many colours does one asset get, and what is each colour FOR; what shapes do the solids make; how thick is the contour; how is light described; how is the scene projected and framed; how large is one logical pixel on screen.
+| Field | Required | What it holds |
+| --- | --- | --- |
+| `style.render` | yes | Raster family: `pixel`, `hd`, `painted`, or `flat` (raster flat-vector look — never `vector` geometry) |
+| `style.art_direction` | yes | Named style from the taxonomy, e.g. `minimal line icon`, `pixel art (16-bit)`, `cinematic photo`, `cartoon` |
+| `style.medium` | yes | Medium in prompt words, e.g. "flat vector-look raster on a 24 px grid", "digital gouache" |
+| `style.composition` | yes | Framing, focal placement, negative space, safe zones |
+| `style.detail_level` | yes | Detail budget at shipping size, e.g. "minimal: one silhouette, three signature details" |
+| `style.palette[]` | yes | Named roles + hex (`ink`, `shadow`, `mid`, `light`, `accent`); a role survives a hue change, a hex alone does not |
+| `style.palette_scheme` | yes | Harmony/distribution: complementary, analogous, triadic, limited ramp, 70/20/10 dominance |
+| `style.shape_language` | yes | Geometric character of solids ("blocky, chunky, one clear silhouette") |
+| `style.line_weight` | yes | Contour/stroke ("1 px outer contour, no inner contour"; "2 px monoline, round caps") |
+| `style.shading` | yes | Shading rule that respects the render family ("two flat tones plus one highlight, no gradients") |
+| `style.lighting_direction` | yes | One light direction ("top-left", "flat front-on, no directional light") |
+| `style.texture` | no | Surface grain or its absence |
+| `style.mood` | no | Feeling the result should produce |
+| `style.materials[]`, `projection`, `camera`, `pixel_grid`, `target_resolution`, `scale_unit` | no | Project-level fields; include when the work needs them |
 
-Decide: a palette as named roles with hex values — `ink`, `shadow`, `mid`, `light`, `accent` — because a role survives a hue change and a hex alone does not; a shape language in geometric words ("blocky, chunky, one clear silhouette per subject"); a line weight in pixels; a shading rule that forbids what the render kind cannot do ("two flat tones plus one highlight, no gradients"); one lighting direction; a projection and camera; the pixel grid or target resolution; and the scale unit in engine-neutral words ("1 logical pixel = 4 screen pixels").
+Example: `render: "pixel"`, `art_direction: "pixel art (16-bit)"`, `medium: "pixel art on a 1 px grid"`, `composition: "side-on view, one silhouette per cell"`, `detail_level: "minimal: silhouette first"`, palette five roles `#12121C`–`#F2C14E`, `palette_scheme: "cool 5-role ramp with 10% warm accent"`, `line_weight: "1 px outer contour"`, `shading: "two flat tones plus one highlight"`, `lighting_direction: "top-left"`.
 
-Fields: all of `style.*`: `render` (`pixel`, `hd`, `painted`, `vector`), `palette[]` as `{role, hex}`, `shape_language`, `line_weight`, `shading`, `lighting_direction`, `materials[]`, `projection`, `camera`, `pixel_grid`, `target_resolution`, `scale_unit`.
+## Subjects (kind-neutral)
 
-Example: `render: "pixel"`, palette five roles from `#12121C` to `#F2C14E`, `line_weight: "1 px outer contour, no inner contour"`, `lighting_direction: "top-left"`, `target_resolution: "64x64"`.
-
-## Subject design
-
-The `subjects[]` list is the kind-neutral one: it holds a brand's mark, a product, an icon family, a web surface or a scene. It is what a project that is not a game starts from, and it is how a game records an object that carries its own palette and light. `art_bible.py prompt --asset <subject-id>` resolves a subject exactly as it resolves a character: the same eight blocks, the same locks, the same delta discipline.
-
-Ask: what is this thing in one sentence; which of the five kinds is it; which palette roles does it use; what shape does its silhouette or composition make; what is it made of; which views or slots does it ship in; and which one sentence describes it in every future prompt.
-
-Decide each field once, because each one lands somewhere specific in the prompt:
+`subjects[]` holds a brand's mark, a product, an icon family, a web surface or a scene. A non-game project starts here; a game records an object that carries its own palette/light here. `art_bible.py prompt --asset <subject-id>` resolves a subject like a character: same blocks, locks and delta discipline.
 
 | Field | Required | Where it goes |
 | --- | --- | --- |
-| `id` | yes | the `--asset` value; the ASSET block reads `<id> (<kind>)` |
-| `kind` | yes | one of `brand`, `product`, `icon-family`, `web-surface`, `scene`; the second half of the ASSET line, and the row that sends the work to its reference |
-| `brief` | yes | the first sentence of the SUBJECT block: the thing, its parts and its read, in one sentence |
-| `shape` | no | appended to SUBJECT as `shape: ...` — the silhouette or the composition rule |
-| `materials` | no | appended to SUBJECT as `materials: ...` — what it is made of, in words a render can shade |
-| `identity_recap` | no | appended to SUBJECT verbatim after the brief; it is the sentence every later call must reuse, so it is written once and never reworded |
-| `required_views` | no | the VIEW block; without it the block reads `single view`, which is the honest default for a raster surface |
-| `palette` | no | not in the prompt: the colours come from `style.palette` through the style lock. Keep the subject's roles consistent with the project palette by hand, because no script compares the two |
-| `hero_ref` | no | the approved file under `assets/references/`; `validate` warns when it does not exist and `--strict` makes it an error |
+| `id` | yes | `--asset` value; ASSET reads `<id> (<kind>)` |
+| `kind` | yes | `brand`, `product`, `icon-family`, `web-surface`, `scene`; routes to its kind reference |
+| `brief` | yes | First sentence of SUBJECT: thing, parts, read |
+| `shape` | no | Appended as `shape: ...` — silhouette/composition rule |
+| `materials` | no | Appended as `materials: ...` — renderable words |
+| `identity_recap` | no | Appended verbatim after brief; write once, never reword |
+| `required_views` | no | VIEW block; default `single view` |
+| `palette` | no | Not in prompt (colours come through style lock); keep consistent with project palette by hand |
+| `hero_ref` | no | Approved file under `assets/references/`; missing warns, `--strict` errors |
 
-Example: `aster-mark`, `kind: "brand"`, brief "the Aster mark: a single page turned into an open curve, one accent dot", shape "one continuous stroke, equal thickness, generous margin", `identity_recap: "the Aster mark"`. The composed prompt then opens with `ASSET / aster-mark (brand)` and its SUBJECT block reads "the Aster mark: a single page turned into an open curve, one accent dot; the Aster mark; shape: one continuous stroke, equal thickness, generous margin".
+Example: `aster-mark`, `kind: "brand"`, brief "the Aster mark: a single page turned into an open curve, one accent dot", `shape: "one continuous stroke, equal thickness, generous margin"`, `identity_recap: "the Aster mark"`.
 
-## The game sections
+## Game sections (optional)
 
-`characters`, `environments`, `architecture` and `animation` are the game sections, and every one of them is optional. Read them when the project is a game; skip them when it is not, and carry `subjects[]` instead. A game may use both kinds of list: `characters` for the cast, `environments` for the places, `subjects` for the objects that are their own subject rather than a piece of a place.
+Read only for a game; carry `subjects[]` otherwise.
 
-## Character design
-
-Ask: who is this character in the game's terms (role, first appearance, what the player must recognise at a glance); what is the silhouette when filled black; what are the proportions in heads or tiles; which three details carry identity; which views are needed by the game's camera; and which single sentence describes this character for every future prompt.
-
-Decide: a silhouette description the shape can be tested against, a per-character palette subset of the project palette, `signature_details` as a short list of things that must appear in every view, proportions in a unit the scale unit supports, `required_views` limited to what the game really renders, one `identity_recap` sentence that reads after "The same" and is reused verbatim in every later prompt, and a `hero_ref` path under `assets/references/` once an approved hero exists.
-
-Fields: `characters[]` — `id` (lowercase, dots and dashes), `role`, `silhouette`, `palette[]`, `signature_details[]`, `proportions`, `required_views[]`, `hero_ref` (optional until approved), `identity_recap`.
-
-Example: `lamplighter`, silhouette "short flared cloak, one arm holding a lantern away from the body, round cap", proportions "two heads tall, wide hands, no visible face", `required_views: ["front", "side"]`, recap "the lamplighter: a two-heads-tall figure in a torn blue cloak, holding a brass hook lantern in the right hand".
-
-Two characters that must not be confused at gameplay scale need distinct silhouettes, not distinct colours: colour is the first thing a small sprite loses.
-
-## Environment and architecture design
-
-Ask: what mood and time of day; what is the floor material, the wall material, the accent material; what is the tile size in pixels and how many tiles tall is a person; what scrolls or layers behind the floor; and is the set built from a kit or drawn as one painting.
-
-Decide: one `environments[]` entry per place, with mood, palette subset, lighting, tile size and an ordered layer list from the back of the screen to the front; then an `architecture` block shared by the whole project: styles, materials, the modular kit stated in tile counts, and the scale unit repeated so an architect and a tiler cannot disagree.
-
-Fields: `environments[]` — `id`, `mood`, `palette[]`, `lighting`, `tile_size`, `layers[]`; `architecture` — `styles[]`, `materials[]`, `modular_kit`, `scale_unit`.
-
-Example: `tower-hall` with mood "cold and quiet with one warm lamp in reach", `tile_size: 16`, `layers: ["floor", "wall", "props", "light"]`, and `modular_kit: "16x16 floor, wall and stair tiles with one 8x8 prop grid"`.
-
-Layer order is a design decision, not a rendering detail: it fixes what parallax and depth are allowed to do later, and the order in the bible is the order the engine draws.
-
-## Animation design
-
-Ask: how many directions does the camera need; what actions does the character actually perform; how many frames does each action get; which actions loop and how; at what frame rate; where is the character's anchor; and what distinguishes one action from another in one line of timing.
-
-Decide: `fps`, `directions` (4 or 8), one entry per action with its frame count and its own `loop_policy` (`cycle`, `pingpong`, `oneshot`), the project default `loop_policy`, the anchor (`bottom-center` or `center`) every frame shares, and a timing note that says where the weight is ("1 px step per frame, hold the contact frame for one extra tick").
-
-Fields: `animation.fps`, `animation.directions`, `animation.actions[]` as `{id, frames, loop_policy}`, `animation.loop_policy`, `animation.anchor`, `animation.timing`.
-
-Example: 10 fps, 4 directions, `idle` 4 frames cycling, `walk` 6 frames cycling, `climb` 4 frames cycling, anchor `bottom-center`.
-
-Frame count is a budget, not an ambition: six frames of a walk that reads is worth more than sixteen frames of drift, and every extra frame is another image that must match the baseline.
+- **Characters** (`characters[]`): `id`, `role`, `silhouette` (testable against shape), `palette[]` subset, `signature_details[]` (must appear every view), `proportions`, `required_views[]` (only what the camera renders), `identity_recap` (reused verbatim; reads after "The same"), `hero_ref` once approved. Example: `lamplighter`, silhouette "short flared cloak, one arm holding a lantern away from the body, round cap", proportions "two heads tall, wide hands, no visible face", `required_views: ["front","side"]`, recap "the lamplighter: a two-heads-tall figure in a torn blue cloak, holding a brass hook lantern in the right hand". Two characters that must not be confused at gameplay scale need distinct silhouettes, not distinct colours — colour is the first thing a small sprite loses.
+- **Environments and architecture**: one `environments[]` entry per place (`id`, `mood`, `palette[]`, `lighting`, `tile_size`, ordered `layers[]` back-to-front); one shared `architecture` block (`styles[]`, `materials[]`, `modular_kit` in tile counts, `scale_unit`). Example: `tower-hall`, mood "cold and quiet with one warm lamp in reach", `tile_size: 16`, `layers: ["floor","wall","props","light"]`. Layer order is a design decision: it fixes what parallax/depth may do later and is the order the engine draws.
+- **Animation** (`animation`): `fps`, `directions` (4 or 8), `actions[]` as `{id, frames, loop_policy}` (`cycle`/`pingpong`/`oneshot`), default `loop_policy`, shared `anchor` (`bottom-center`/`center`), `timing` note for weight ("1 px step per frame, hold the contact frame one extra tick"). Example: 10 fps, 4 directions, idle 4 cycle, walk 6 cycle, climb 4 cycle, anchor `bottom-center`. Frame count is a budget: six frames of a walk that reads beat sixteen frames of drift.
 
 ## Technical contract
 
-Ask: what canvas does one cell have; what format does the engine import; must the background be transparent, keyed or opaque; which key colour can the subject never contain; what naming convention does the importer expect; and where is the pivot for a character and for an environment.
+Ask canvas per cell, import format, background mode, key colour if keyed, naming convention, pivots (game). Decide `canvas` `WxH`, `format: "png"`, one project `background` (`native_alpha`, `chroma_key`, `opaque`), `key_colour` **required only when `background` is `chroma_key`** (default `#FF00FF`; see `references/alpha-and-formats.md`), `naming` pattern with placeholders (`<kind>_<id>_<view>_<action><index>.png`), and `pivots.character`/`pivots.environment`. `technical.naming` and `technical.pivots` are required only for a game project (when `characters`/`environments` exist); a single-image minimal bible omits them. The project mode is intent: a route without native alpha still generates on the key colour, so the per-asset spec records what the asset really used and the manifest's measured alpha is the evidence.
 
-Decide: `canvas` as `WxH`, `format: "png"`, one project `background` mode, the `key_colour` used when the mode is `chroma_key`, a naming pattern with placeholders (`<kind>_<id>_<view>_<action><index>.png`), and both pivots. The mode here is the project's intent: a route without native alpha still generates on the key colour, so the per-asset spec in `SKILL.md` step 3 records what that asset really used, and the manifest's measured alpha is the evidence of what shipped (`references/alpha-and-formats.md`).
+Example: canvas `64x64`, `chroma_key` with `#FF00FF`, naming above, character pivot `bottom-center`, environment pivot `center`.
 
-Fields: `technical.canvas`, `technical.format`, `technical.background` (`native_alpha`, `chroma_key`, `opaque`), `technical.key_colour`, `technical.naming`, `technical.pivots.character`, `technical.pivots.environment`.
+## Locks
 
-Example: canvas `64x64`, `chroma_key` with `#FF00FF`, naming as above, character pivot `bottom-center`, environment pivot `center`.
+Write two strings once and copy them byte for byte into every prompt: `locks.style_lock` is a positive paragraph a model can follow — art direction, render family, grid, shading, lighting, palette rule, render bans ("no anti-aliasing, no gradients, no text"); it must carry the required style fields into the prompt. `locks.exclude` is the comma-separated suppression list: photorealism, 3D render, gradients, lens flare, drop shadows, blur, watermark, text, extra limbs, scenery behind the subject. Locks are the cheapest consistency: they are the only prompt part a hosted model receives unchanged every call. Changing one word of the style lock is a bible change and bumps the version.
 
-## The locks
-
-Ask: what must every image in this project look like, and what must no image in this project ever contain.
-
-Decide: two strings, written once, copied byte for byte into every prompt. `style_lock` is a positive paragraph a model can follow: render kind, grid, shading, lighting, palette rule, and the bans that belong to rendering ("no anti-aliasing, no gradients, no text"). `exclude` is the comma-separated list of things to suppress: photorealism, 3D render, gradients, lens flare, drop shadows, blur, watermark, text, extra limbs, scenery behind the subject.
-
-Fields: `locks.style_lock`, `locks.exclude`.
-
-The locks are the cheapest consistency you have: they are the only part of the prompt that a hosted model is guaranteed to receive unchanged on every call. Changing one word of the style lock is a bible change and bumps the version, because it can move every future asset.
-
-## The consistency ladder
-
-Consistency comes from what you feed the route, in rising order of durability. Climb only as far as the project needs.
+## Consistency ladder
 
 | Rung | What holds | Cost | Use when |
 | --- | --- | --- | --- |
-| Locked prompt blocks | Palette roles, render kind, framing words, the exclusion list | none | always, it is the floor |
-| Palette plus measured checks | A house look a script enforces, not a look you promise | none | a set of icons, UI, tiles |
-| Approved hero reference | Identity and world | none, but the tool must accept a reference | the tool offers `referencedImagePaths` |
-| Local model with a fixed seed and model files | One recipe exactly | slow | the same asset must repeat exactly |
-| Trained or fine-tuned model | A house style at scale | high | references stop scaling |
+| Locked prompt blocks | Palette roles, art direction, framing words, exclusions | none | always — the floor |
+| Palette + measured checks | A house look a script enforces | none | icons, UI, tiles |
+| Approved hero reference | Identity and world | tool must accept `referencedImagePaths` | subscription, `openai`, or openrouter model with image input reads it; other routes refuse before sending |
+| Local model, fixed seed and model files | One recipe exactly (no steps parameter; catalog decides steps) | slow | exact repeat needed |
+| Trained/fine-tuned model | House style at scale | high | references stop scaling |
 
-The tool accepts reference images through `referencedImagePaths`, but only the ChatGPT subscription, the `openai` wire and an openrouter model with image input read them; a provider that cannot refuses the call before sending. Where the provider reads them, the hero reference is rung three and the report names the reference paths used. Otherwise consistency rests on the locked blocks, the recorded recipe and the measured checks, and the report says so: never describe a reference image as attached unless the call carried it.
+Where the provider reads references, the hero reference is rung three and the report names the paths used; otherwise consistency rests on locked blocks, recorded recipe and measured checks, and the report says so. Never describe a reference as attached unless the call carried it.
 
-## Baseline-plus-delta
+## Baseline-plus-delta and drift
 
-A baseline is one approved asset plus the exact prompt that produced it. Every later image in that family is a regeneration from the baseline with ONE delta clause:
+A baseline is one approved asset plus the exact prompt that produced it. Every later image in that family is a regeneration from the baseline with ONE delta clause: approve the baseline (manifest carries prompt, `prompt_sha256`, tier); compose with the same `--asset <id>` and a single `--delta`; change nothing else (seed on local, locks, size); re-run the same measurements/thresholds; a wrong delta is discarded for a different delta, never edited into a hybrid. A change every asset in the family must carry (new cloak colour, outline rule) is not a delta: run it once as the hero's change, approve the new hero, then anchor the family to it.
 
-1. Approve the baseline: `art/asset-manifest.json` carries the prompt, its `prompt_sha256` and the tier.
-2. Compose the new prompt with the same `--asset <id>` and a single `--delta "<the one change>"`.
-3. Change nothing else. Not the seed on the local route, not the locks, not the size.
-4. Re-run the same measurements, in the same order, with the same thresholds.
-5. If the delta is wrong, discard it and write a different delta — never edit the previous image's prompt into a hybrid.
+Drift signals to check before showing: palette gained an unlisted colour; light came from another corner than `lighting_direction`; outline weight changed in a family; proportions/scales moved; camera/view changed; style lock picked up a synonym; generated from previous attempt instead of baseline; background mode switched within one set; bible version differs between assets shipping together (`asset_manifest.py check`).
 
-A change that every asset in the family must carry (a new cloak colour, a new outline rule) is not a delta: run it once as the hero's own change, approve the result as the new hero, then anchor the family to it. The alternative — twenty deltas each carrying the change — produces twenty assets that agree with nothing.
+## Versioning and stale assets
 
-## Versioning: bump, and what happens to older assets
+- `version` starts at 1; only `art_bible.py bump --note "<what changed and why>"` raises it and appends `revisions[]` (design history a person can read).
+- Every manifest entry records `bible_version` and `bible_sha256` at record time.
+- `asset_manifest.py check` lists stale entries (bible hash no longer matches), missing files and changed bytes (`sha256`).
+- A stale asset is older than the decisions, not broken: regenerate deliberately or accept with the reason written down; never leave the check red and never re-record an old file just to silence it.
+- Bump for palette role, lock, grid/scale, new required view/action changes; do not bump for a new character/environment entry, layer list, or mood tweak no shipped asset depends on. Either way the whole-file sha256 changes, so every earlier entry is listed stale — read with the revision note and decide per asset (re-recording with `record --force` refreshes `bible_sha256`).
 
-- `version` starts at 1 and only `art_bible.py bump --note "<what changed and why>"` raises it; the command appends to `revisions[]`, which is the design history a person can read.
-- Every manifest entry records `bible_version` and `bible_sha256` from the moment it was recorded.
-- `asset_manifest.py check` is the drift report: entries whose `bible_sha256` no longer matches are listed as stale, files that disappeared are listed as missing, and files whose bytes changed no longer match their `sha256`.
-- A stale asset is not broken, it is older than the decisions. Regenerate it deliberately, or accept it with the reason written down; never let the check stand red and never re-record an old file to silence it.
-- Bump for: a palette role change, a lock change, a grid or scale change, a new required view or action. Do not bump for: a new character or environment entry, a new layer list, or a mood tweak no shipped asset depends on.
-- Either way the file's bytes changed, so `asset_manifest.py check` lists every entry recorded earlier as stale: it compares the sha256 of the whole bible file, not of the section you touched. That list is the honest report, not a bug — read it with the revision note, decide per asset whether to regenerate or to accept it as it is, and say which in the report. Re-recording an asset (`record --force`) is what refreshes its `bible_sha256`.
+## Admission gate for a hero reference
 
-## Interview first: a new subject, character or environment
-
-Before the first image of a new subject, character or environment, run the interview, not the generator. Ask the questions in the section above that owns that kind — brief, kind, shape and materials for a subject; silhouette and proportions for a character; mood, materials, tile size and layers for an environment — and put the answers in the bible.
-
-Then the admission gate, which is the only way an asset becomes a reference:
-
-1. The asset exists in `art/staging` and has been looked at.
-2. Its measurements pass at the asset's own spec (`asset_report.py`, plus `tile_check.py` or `sheet_tool.py loop-check` where the kind needs it).
-3. It moves to `assets/<kind>` as a new file, never over an existing one.
-4. `asset_manifest.py record` wrote it FROM that path, and the entry's `checks.ok` is true — a record pointing into staging stops verifying the moment staging is cleaned. An opaque asset records without `--require-alpha`, and its entry says `alpha_required: false`; `SKILL.md` step 9 says so, and the report carries it.
-5. The person approved it: `asset_manifest.py approve --id <id> --by <person>`.
-6. Only now may it be named as a hero: `hero_ref` set, or used as the reference of another asset.
-
-A draft that failed a check is never a reference, never a `hero_ref`, and never the baseline for the next asset. Reference the last approved thing, not the newest thing.
+Before the first image of a new subject/character/environment, run the interview owned by its kind and put answers in the bible. An asset becomes a reference only when: (1) it exists in `art/staging` and was looked at; (2) its measurements pass at its own spec (`asset_report.py` plus `tile_check.py`/`sheet_tool.py loop-check` where needed); (3) it moves to `assets/<kind>` as a new file, never over an existing one; (4) `asset_manifest.py record` was run FROM that path and `checks.ok` is true (opaque assets record without `--require-alpha` and say `alpha_required: false`); (5) the person approved it with `asset_manifest.py approve --id <id> --by <person>`; (6) only now may it be named as `hero_ref` or used as another asset's reference. A draft that failed a check is never a reference, `hero_ref` or baseline: reference the last approved thing, not the newest.
