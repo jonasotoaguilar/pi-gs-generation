@@ -76,7 +76,9 @@ const redact = require('./redact.ts');
 const PROVIDER_ORDER = Object.freeze(['pexels', 'pixabay']);
 
 // The closed provider catalog: the two options of the `video` section, each with its own API
-// endpoints, its pinned hosts and its own named licence. Nothing here is a preference: which one is
+// endpoints, its pinned hosts and its own named licence (Pexels License / Pixabay Content License,
+// each bound by that platform's own terms, including no attribution requirement but no resale of
+// unaltered copies). Nothing here is a preference: which one is
 // used is the caller's argument.
 const PROVIDERS = Object.freeze({
   pexels: Object.freeze({

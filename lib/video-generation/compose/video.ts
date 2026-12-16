@@ -233,7 +233,11 @@ function buildArgv(timeline, options: ArgvOptions = {}) {
     last = label;
   }
 
-  const burn = subtitlesFile === undefined ? '' : `ass=filename=${escapeFilterValue(subtitlesFile)},`;
+  const captionsMode = timeline.captions_mode === undefined ? 'burn' : timeline.captions_mode;
+  const burnAllowed = captionsMode === 'burn' || captionsMode === 'both';
+  const burn = subtitlesFile === undefined || !burnAllowed
+    ? ''
+    : `ass=filename=${escapeFilterValue(subtitlesFile)},`;
   chains.push(`[${last}]${burn}format=yuv420p[vout]`);
 
   return [
@@ -387,15 +391,17 @@ async function renderVideo(input: RenderOptions = {}) {
   }
 
   const captions = timelineCaptions(timeline);
+  const captionsMode = timeline.captions_mode === undefined ? 'burn' : timeline.captions_mode;
+  const burnCaptions = captions.length > 0 && (captionsMode === 'burn' || captionsMode === 'both');
   let subtitlesFile;
   if (options.subtitlesFile !== undefined && isNonblankString(options.subtitlesFile)) {
     subtitlesFile = path.resolve(options.subtitlesFile);
   }
-  if (captions.length > 0) {
+  if (burnCaptions) {
     const target = subtitlesFile === undefined ? subtitlesPathFor(output) : subtitlesFile;
     subtitlesFile = writeSubtitles(
       target,
-      toAss(captions, DEFAULT_STYLE, { width: timeline.width, height: timeline.height }),
+      toAss(captions, timeline.caption_style ?? DEFAULT_STYLE, { width: timeline.width, height: timeline.height }),
     );
   } else {
     // Nothing to burn in: a path the caller named would be a file nobody wrote, and libass cannot open it.

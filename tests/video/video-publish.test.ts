@@ -3,7 +3,7 @@
 // a caller sees — the workspace on disk and the answer of the module.
 //
 // Contract under test:
-// - The target table is DATA and fixes only what this package can defend: which of its own four
+// - The target table is DATA and fixes only what this package can defend: which of its own five
 //   shapes each target takes, whether captions are required, whether a chapter list is required, the
 //   title limit it enforces, and the duration cap of the profile the shape belongs to. No platform
 //   count, resolution or upload limit is restated.
@@ -122,7 +122,7 @@ function filesUnder(dir) {
 }
 
 describe('the target table', () => {
-  test('fixes the seven targets, in order', () => {
+  test('fixes the twelve targets, in order', () => {
     assert.deepEqual(Object.keys(PUBLISH.TARGETS), [
       'youtube',
       'youtube-shorts',
@@ -130,6 +130,11 @@ describe('the target table', () => {
       'reels',
       'linkedin',
       'trailer',
+      'instagram',
+      'facebook',
+      'x',
+      'pinterest',
+      'web',
       'generic',
     ]);
     assert.deepEqual([...PUBLISH.TARGET_IDS], Object.keys(PUBLISH.TARGETS), 'the id list is the table');
@@ -148,6 +153,24 @@ describe('the target table', () => {
       assert.ok(target.chaptersFrom === null || Number.isInteger(target.chaptersFrom), `${id} states from when chapters are required`);
       assert.ok(Number.isSafeInteger(target.titleLimit) && target.titleLimit > 0, `${id} states a title limit`);
     }
+  });
+
+  test('the new social targets and 4:5 profile rows are present with their captions requirement', () => {
+    assert.deepEqual(PUBLISH.TARGETS.instagram.shapes, ['9:16', '4:5', '1:1']);
+    assert.equal(PUBLISH.TARGETS.instagram.captionsRequired, true);
+    assert.deepEqual(PUBLISH.TARGETS.facebook.shapes, ['16:9', '1:1', '4:5', '9:16']);
+    assert.equal(PUBLISH.TARGETS.facebook.captionsRequired, true);
+    assert.deepEqual(PUBLISH.TARGETS.x.shapes, ['16:9', '1:1', '9:16']);
+    assert.equal(PUBLISH.TARGETS.x.captionsRequired, false);
+    assert.deepEqual(PUBLISH.TARGETS.pinterest.shapes, ['9:16', '4:5']);
+    assert.equal(PUBLISH.TARGETS.pinterest.captionsRequired, false);
+    assert.deepEqual(PUBLISH.TARGETS.web.shapes, ['16:9', '9:16', '1:1']);
+    assert.equal(PUBLISH.TARGETS.web.captionsRequired, false);
+    assert.equal(PUBLISH.TARGETS.linkedin.shapes.includes('4:5'), true);
+    assert.equal(PUBLISH.TARGETS.generic.shapes.includes('4:5'), true);
+    assert.equal(PROFILES['4:5'].width, 1080);
+    assert.equal(PROFILES['4:5'].height, 1350);
+    assert.equal(PROFILES['4:5'].maxDurationSeconds, null);
   });
 
   test('takes the duration cap from the profile, never from a number of its own', () => {
@@ -219,7 +242,7 @@ describe('the refusals', () => {
     writePublish(workspace, aPublish({ targets: ['linkedin'] }));
     const { code, message } = refusalOf(() => PUBLISH.publishPackage({ workspace }));
     assert.equal(code, 'target_shape');
-    assert.equal(message, 'linkedin takes the 16:9 or 1:1 shape, and this render is 9:16.');
+    assert.equal(message, 'linkedin takes the 16:9, 1:1 or 4:5 shape, and this render is 9:16.');
     assert.equal(message.split('.').filter((part) => part.trim() !== '').length, 1, 'one sentence');
   });
 
@@ -287,7 +310,7 @@ describe('the refusals', () => {
     assert.equal(code, 'second_production');
     assert.equal(
       message,
-      'linkedin takes the 16:9 or 1:1 shape and this render is 9:16, so that target is a second production: nothing here crops or re-frames.',
+      'linkedin takes the 16:9, 1:1 or 4:5 shape and this render is 9:16, so that target is a second production: nothing here crops or re-frames.',
     );
     assert.equal(fs.existsSync(path.join(dir, 'publish')), false, 'nothing is packaged for either target');
   });
@@ -371,7 +394,8 @@ describe('one package', () => {
     assert.equal(read('chapters.txt'), '0:00 The harbour\n0:06 The boats\n');
     const thumbnail = JSON.parse(read('thumbnail.json'));
     assert.equal(thumbnail.concept, 'the harbour wall at first light, one boat, the name in the upper third');
-    assert.match(thumbnail.note, /concept/i, 'the thumbnail is a concept, because this package has no image tool');
+    assert.match(thumbnail.note, /concept/i, 'the thumbnail is a concept');
+    assert.match(thumbnail.note, /image_generate/, 'and points at the package image tool');
   });
 
   test('writes no text file for an optional fact the artifact does not carry', () => {
@@ -437,6 +461,60 @@ describe('one package', () => {
     assert.equal(fs.readFileSync(output).equals(videoBefore), true, 'the render file is never deleted or rewritten');
     assert.deepEqual(filesUnder(workspace.rendersDir), rendersBefore, 'no scratch file is left in renders/');
     assert.ok(fs.existsSync(path.join(dir, 'renders', 'final.mp4')), 'the render stays where the artifact named it');
+  });
+});
+
+describe('sidecars and localized renders in a package', () => {
+  const SRT = '1\n00:00:00,000 --> 00:00:01,000\nHola\n';
+
+  test('copies the base sidecar and localized render outputs with language-suffixed names', () => {
+    const { workspace, dir } = production();
+    writeTimeline(workspace, '4:5');
+    const output = writeRender(workspace);
+    const sidecar = path.join(workspace.rendersDir, 'final.srt');
+    fs.writeFileSync(sidecar, SRT);
+    workspace.write('render', {
+      engine: 'ffmpeg',
+      output,
+      duration: 12.5,
+      captions_mode: 'sidecar',
+      captions_burned: false,
+      captions: sidecar,
+    }, { replace: true });
+
+    const esOutput = path.join(workspace.rendersDir, 'final.es.mp4');
+    fs.writeFileSync(esOutput, Buffer.from('spanish render', 'utf8'));
+    const esSidecar = path.join(workspace.rendersDir, 'final.es.srt');
+    fs.writeFileSync(esSidecar, SRT.replace('Hola', 'Hola es'));
+    workspace.write('render.es', {
+      engine: 'ffmpeg',
+      output: esOutput,
+      duration: 12.5,
+      captions_mode: 'sidecar',
+      captions_burned: false,
+      captions: esSidecar,
+      language: 'es',
+    });
+
+    writePublish(workspace, aPublish({ targets: ['instagram'] }));
+    const answer = PUBLISH.publishPackage({ workspace });
+    const targetDir = path.join(dir, 'publish', 'instagram');
+    assert.deepEqual(filesUnder(targetDir), [
+      'captions.es.srt',
+      'captions.srt',
+      'description.txt',
+      'final.es.mp4',
+      'final.mp4',
+      'metadata.json',
+      'tags.txt',
+      'thumbnail.json',
+    ]);
+    assert.equal(fs.readFileSync(path.join(targetDir, 'captions.srt'), 'utf8'), SRT);
+    assert.equal(fs.readFileSync(path.join(targetDir, 'captions.es.srt'), 'utf8'), SRT.replace('Hola', 'Hola es'));
+    assert.equal(fs.readFileSync(path.join(targetDir, 'final.es.mp4'), 'utf8'), 'spanish render');
+    assert.ok(answer.packages[0].files.includes('captions.es.srt'));
+    assert.ok(answer.packages[0].files.includes('captions.srt'));
+    assert.ok(answer.packages[0].files.includes('final.es.mp4'));
   });
 });
 

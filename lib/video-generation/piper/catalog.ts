@@ -23,6 +23,8 @@
 //   A row that states no digest is not written here at all, and `./install.ts` refuses such a row
 //   instead of installing it: every entry is digest-pinned.
 // - `licence` is the licence the file ships under, the one thing a person needs before installing.
+//   The pinned release binary this package installs is MIT; the PyPI `piper-tts` fork used only as
+//   a fallback engine is GPL-3.0, and every voice row states its own model/config licence.
 // - `source` is the `https:` URL that serves that exact file, and `redirectHosts` are the EXACT
 //   hostnames that URL is allowed to redirect to — never a wildcard, never more than the two hops
 //   `./download.ts` follows. GitHub release assets redirect to GitHub's own asset hosts, the Hugging

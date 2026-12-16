@@ -16,7 +16,7 @@
 //   file is touched.
 // - The music section's two options are each the only one its operations run on, and the mismatch is
 //   one fixed sentence naming the section, the configured option and `/video-generation`.
-// - `artifact_write` takes the four hand-written artifacts and refuses `assets` and `render`, which
+// - `artifact_write` takes the five hand-written artifacts and refuses `assets` and `render`, which
 //   only tools write; a slug outside the one-segment rule is refused before a path exists.
 // - A recorded retrieval materializes the cached bytes into the workspace `assets/` directory under a
 //   stable `<kind>-<NN><ext>` name and merges its entry into `assets.json`, keeping what an earlier
@@ -42,6 +42,7 @@ const TOOL = require('../../lib/video-generation/assets-tool.ts');
 const MUSIC = require('../../lib/video-generation/music.ts');
 const { createCache } = require('../../lib/video-generation/cache.ts');
 const { validateArtifact } = require('../../lib/video-generation/artifacts.ts');
+const { createReadiness } = require('../../lib/video-generation/readiness.ts');
 
 const KEY = 'synthetic-pexels-key-not-a-real-credential';
 const FREESOUND_KEY = 'synthetic-freesound-key-not-a-real-credential';
@@ -90,6 +91,7 @@ const PROPERTIES = Object.freeze([
   'size',
   'from_asset',
   'confirm',
+  'language',
 ]);
 
 // The three refusal sentences this module owns, verbatim.
@@ -337,6 +339,51 @@ describe('preflight', () => {
   });
 });
 
+describe('preflight stays offline', () => {
+  test('every readiness probe receives offline:true, including a section gate', async () => {
+    const calls = [];
+    const { tool } = makeTool({
+      settings: { engine: 'hyperframes' },
+      readinessProbe: async (optionId, options) => {
+        calls.push({ optionId, options });
+        return optionId === 'hyperframes' ? 'not installed' : 'ready';
+      },
+    });
+    const result = await call(tool, { operation: 'preflight', sections: ['engine'] });
+    assert.equal(result.isError, undefined);
+    assert.deepEqual(calls, [{ optionId: 'hyperframes', options: { offline: true } }]);
+  });
+
+  test('a real preflight with ffmpeg ready starts no npx child at all, and a hyperframes probe only asks --no-install', async () => {
+    const run = async (bin, argv) => {
+      run.calls.push({ bin, argv });
+      if (bin === 'node') return { status: 0, stdout: 'v22.11.0\n', stderr: '', error: null };
+      if (bin === 'ffmpeg') return { status: 0, stdout: 'ffmpeg version 6.1.1\n', stderr: '', error: null };
+      return { status: 0, stdout: '{"version":"0.10.42","ok":true}\n', stderr: '', error: null };
+    };
+    run.calls = [];
+    const root = scratchDir();
+    const make = (settings) => TOOL.createVideoAssetsTool({
+      env: {},
+      roots: { workspaceRoot: path.join(root, 'video'), cacheRoot: path.join(root, 'cache'), installRoot: path.join(root, 'models') },
+      cache: createCache({ root: path.join(root, 'cache') }),
+      settings,
+      readiness: createReadiness({ registry: { getProviderAuthStatus: () => ({ configured: false }) }, installRoot: path.join(root, 'models'), run }),
+      writeDefault: async () => {},
+    });
+    const ffmpegOnly = await make({ engine: 'ffmpeg' }).execute('call-1', { operation: 'preflight', sections: ['engine'] }, undefined, undefined, {});
+    assert.equal(ffmpegOnly.isError, undefined);
+    assert.deepEqual(run.calls.map((entry) => entry.bin), ['ffmpeg'], 'the first ready engine stops the preflight before HyperFrames');
+
+    run.calls.length = 0;
+    const hyperframes = await make({ engine: 'hyperframes' }).execute('call-1', { operation: 'preflight', sections: ['engine'] }, undefined, undefined, {});
+    assert.equal(hyperframes.isError, undefined);
+    const npxCalls = run.calls.filter((entry) => entry.bin === 'npx');
+    assert.equal(npxCalls.length, 1);
+    assert.equal(npxCalls[0].argv[0], '--no-install', 'preflight never runs the online npx doctor');
+  });
+});
+
 // Every operation that does work checks its own section first. `params` is a complete request for
 // that operation, so the only reason it can be refused is the section.
 const GATED = Object.freeze([
@@ -520,6 +567,43 @@ describe('artifacts', () => {
   });
 });
 
+describe('localized artifacts', () => {
+  const SCRIPT = { title: 'Harbour at dawn', scenes: [{ id: 1, text: 'Hola.' }] };
+  const TIMELINE = { segments: [{ id: 'shot-1', kind: 'image', file: 'shot-01.png', duration: 4 }], width: 1920, height: 1080, fps: 30 };
+
+  test('writes and reads script.<lang> and timeline.<lang> as locale-suffixed files', async () => {
+    const { tool, workspaceRoot } = makeTool();
+    for (const [name, content] of [['script.es', SCRIPT], ['timeline.pt-BR', TIMELINE]]) {
+      const written = await call(tool, { operation: 'artifact_write', slug: 'demo', name, content });
+      assert.equal(written.isError, undefined, textOf(written));
+      assert.equal(written.details.name, name);
+      assert.equal(written.details.file, path.join(workspaceRoot, 'demo', `${name}.json`));
+      assert.ok(fs.existsSync(written.details.file));
+      const read = await call(tool, { operation: 'artifact_read', slug: 'demo', name });
+      assert.equal(read.isError, undefined, textOf(read));
+      assert.deepEqual(read.details.content, content);
+    }
+    assert.deepEqual(fs.readdirSync(path.join(workspaceRoot, 'demo')).filter((name) => name.endsWith('.json')).sort(), [
+      'script.es.json',
+      'timeline.pt-BR.json',
+    ]);
+  });
+
+  test('validates a localized artifact with the base schema and refuses a bad locale name', async () => {
+    const { tool } = makeTool();
+    const invalid = await call(tool, { operation: 'artifact_write', slug: 'demo', name: 'script.es', content: { title: 'x' } });
+    assert.equal(invalid.isError, true);
+    assert.equal(textOf(invalid), 'The script.es artifact is missing the required field `scenes`.');
+    for (const name of ['script.123', 'plan.es', 'script.', 'timeline.es-']) {
+      const refused = await call(tool, { operation: 'artifact_write', slug: 'demo', name, content: SCRIPT });
+      assert.equal(refused.isError, true, name);
+    }
+    const missing = await call(tool, { operation: 'artifact_read', slug: 'demo', name: 'timeline.fr' });
+    assert.equal(missing.isError, true);
+    assert.equal(textOf(missing), 'The timeline.fr artifact has not been written yet.');
+  });
+});
+
 // The bed line a synthesized bed prints, and the facts of the answer that are not the bed's own.
 const BED_LINE = /^ {2}seed (\d+) · mood (major|minor) · tempo ([0-9.]+) bpm$/;
 
@@ -575,12 +659,13 @@ describe('recording a retrieved asset', () => {
     assert.equal(seen.handlers.stockFetch, 1);
     assert.equal(seen.calls[0].options.provider, 'pexels');
     const asset = result.details.assets[0];
-    assert.equal(asset.file, path.join(workspaceRoot, 'demo', 'assets', 'video-01.mp4'));
-    assert.ok(fs.existsSync(asset.file));
+    const assetsDir = path.join(workspaceRoot, 'demo', 'assets');
+    assert.equal(asset.file, 'video-01.mp4');
+    assert.ok(fs.existsSync(path.join(assetsDir, asset.file)));
     assert.deepEqual(Object.keys(asset).sort(), ['digest', 'duration', 'file', 'height', 'id', 'licence', 'width'].sort());
     const manifest = manifestOf(workspaceRoot);
     assert.equal(manifest.assets.length, 1);
-    assert.equal(manifest.assets[0].file, path.join(workspaceRoot, 'demo', 'assets', 'video-01.mp4'));
+    assert.equal(manifest.assets[0].file, 'video-01.mp4');
     assert.equal(manifest.assets[0].source, candidate.downloadUrl);
     assert.equal(manifest.assets[0].licence, 'Pexels License');
     assert.equal(manifest.assets[0].path, undefined, 'the cache path is never recorded');
@@ -601,13 +686,14 @@ describe('recording a retrieved asset', () => {
       slug: 'demo',
       candidate: { provider: 'pexels', id: 2, kind: 'video', downloadUrl: 'https://videos.pexels.com/video-files/2/b.mp4' },
     });
-    assert.equal(second.details.assets[0].file, path.join(workspaceRoot, 'demo', 'assets', 'video-02.mp4'));
+    const assetsDir = path.join(workspaceRoot, 'demo', 'assets');
+    assert.equal(second.details.assets[0].file, 'video-02.mp4');
     const manifest = manifestOf(workspaceRoot);
     assert.equal(manifest.assets.length, 2);
-    assert.equal(manifest.assets[0].file, path.join(workspaceRoot, 'demo', 'assets', 'video-01.mp4'));
-    assert.equal(manifest.assets[1].file, path.join(workspaceRoot, 'demo', 'assets', 'video-02.mp4'));
-    assert.ok(fs.existsSync(manifest.assets[0].file));
-    assert.ok(fs.existsSync(manifest.assets[1].file));
+    assert.equal(manifest.assets[0].file, 'video-01.mp4');
+    assert.equal(manifest.assets[1].file, 'video-02.mp4');
+    assert.ok(fs.existsSync(path.join(assetsDir, manifest.assets[0].file)));
+    assert.ok(fs.existsSync(path.join(assetsDir, manifest.assets[1].file)));
   });
 
   test('an image keeps the extension of its own URL', async () => {
@@ -617,7 +703,7 @@ describe('recording a retrieved asset', () => {
       slug: 'demo',
       candidate: { provider: 'pexels', id: 7, kind: 'image', downloadUrl: 'https://images.pexels.com/photos/7/seven.png' },
     });
-    assert.equal(result.details.assets[0].file, path.join(workspaceRoot, 'demo', 'assets', 'image-01.png'));
+    assert.equal(result.details.assets[0].file, 'image-01.png');
   });
 
   test('narrate records one audio file per section, .wav when the bytes say RIFF and .mp3 otherwise', async () => {
@@ -640,8 +726,10 @@ describe('recording a retrieved asset', () => {
     assert.equal(seen.calls[0].options.probe !== undefined, true, 'the duration probe reaches the narration handler');
     assert.equal(result.details.assets.length, 2);
     const assets = path.join(workspaceRoot, 'demo', 'assets');
-    assert.equal(result.details.assets[0].file, path.join(assets, 'audio-01.wav'));
-    assert.equal(result.details.assets[1].file, path.join(assets, 'audio-02.mp3'));
+    assert.equal(result.details.assets[0].file, 'audio-01.wav');
+    assert.equal(result.details.assets[1].file, 'audio-02.mp3');
+    assert.ok(fs.existsSync(path.join(assets, 'audio-01.wav')));
+    assert.ok(fs.existsSync(path.join(assets, 'audio-02.mp3')));
     assert.deepEqual(result.details.assets.map((entry) => entry.id), ['s1', 's2']);
     assert.equal(JSON.stringify(result).includes(cacheRoot), false, 'no cache path in the answer');
     assert.deepEqual(bedLines(textOf(result)), [], 'a narrated section prints no bed line');
@@ -655,13 +743,13 @@ describe('recording a retrieved asset', () => {
       candidate: { id: 1, duration: 12, previewUrl: 'https://cdn.freesound.org/previews/1/1_1-hq.mp3', licenceUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
     });
     assert.equal(fetched.isError, undefined);
-    assert.equal(fetched.details.assets[0].file, path.join(workspaceRoot, 'demo', 'assets', 'audio-01.mp3'));
+    assert.equal(fetched.details.assets[0].file, 'audio-01.mp3');
     assert.deepEqual(bedLines(textOf(fetched)), [], 'a fetched track prints no bed line');
 
     const { tool: synthesizer, workspaceRoot: synthRoot } = makeTool({ settings: { music: 'synth' } });
     const synthesized = await call(synthesizer, { operation: 'music_synthesize', slug: 'demo', cuts: [0, 2], duration: 4, mood: 'calm' });
     assert.equal(synthesized.isError, undefined);
-    assert.equal(synthesized.details.assets[0].file, path.join(synthRoot, 'demo', 'assets', 'audio-01.wav'));
+    assert.equal(synthesized.details.assets[0].file, 'audio-01.wav');
     assert.equal(synthesized.details.assets[0].duration, 4);
   });
 });
@@ -775,7 +863,8 @@ describe('the default wiring', () => {
 
     const fetched = await tool.execute('call-1', { operation: 'stock_fetch', slug: 'demo', candidate: { provider: 'pixabay', kind: 'video', downloadUrl: 'https://cdn.pixabay.com/video/1.mp4' } }, undefined, undefined, ctx);
     assert.equal(fetched.isError, undefined, textOf(fetched));
-    assert.equal(fetched.details.assets[0].file, path.join(cwd, '.pi', 'video', 'demo', 'assets', 'video-01.mp4'));
+    assert.equal(fetched.details.assets[0].file, 'video-01.mp4');
+    assert.ok(fs.existsSync(path.join(cwd, '.pi', 'video', 'demo', 'assets', 'video-01.mp4')));
     assert.deepEqual(seen.cache.root, path.join(agentDir, 'video', 'cache'));
   });
 });
@@ -871,6 +960,27 @@ describe('the narration cue vocabulary the schema announces', () => {
       assert.equal(text.includes(`\`${retired}\``), false, `no longer announces ${retired}`);
     }
     assert.equal(typeof narration.speedForRate, 'function');
+  });
+});
+
+describe('the narrate language parameter', () => {
+  test('passes language through to the narration handler and reports it in details', async () => {
+    const { tool, seen } = makeTool({
+      settings: { tts: 'piper' },
+      narration: () => ({
+        provider: 'piper',
+        voice: 'v',
+        sample: false,
+        language: 'es-MX',
+        sections: [],
+      }),
+    });
+    const result = await call(tool, { operation: 'narrate', slug: 'demo', voice: 'v', language: 'es-MX', sections: [{ id: 's1', text: 'Hola.' }] });
+    assert.equal(result.isError, undefined, textOf(result));
+    assert.equal(seen.calls[0].options.language, 'es-MX');
+    assert.equal(result.details.language, 'es-MX');
+    const bad = await call(tool, { operation: 'narrate', slug: 'demo', voice: 'v', language: 'not a locale', sections: [{ id: 's1', text: 'Hola.' }] });
+    assert.equal(bad.isError, true);
   });
 });
 

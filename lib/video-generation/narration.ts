@@ -89,6 +89,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { WorkspaceError } = require('./errors.ts');
+const { isLocale } = require('./locale.ts');
 const { isInstalled } = require('./piper/store.ts');
 const googleTts = require('./google-tts.ts');
 
@@ -118,6 +119,7 @@ const AZURE_OUTPUT_FORMAT = 'riff-24khz-16bit-mono-pcm';
 const AZURE_CONTENT_TYPE = 'application/ssml+xml';
 const AZURE_KEY_HEADER = 'Ocp-Apim-Subscription-Key';
 const AZURE_LANG = 'en-US';
+const AZURE_MAX_CHARS = 3000;
 const SSML_NAMESPACE = 'http://www.w3.org/2001/10/synthesis';
 
 // ElevenLabs. The voice id is part of the PATH, so it is pinned to letters and digits.
@@ -153,9 +155,9 @@ const TERMINAL = /[.!?…,;:]+$/u;
 // two that deliver audio under their own agreement.
 const LICENCES = Object.freeze({
   piper: 'the installed piper voice licence',
-  azure: 'Azure Speech service terms',
-  elevenlabs: 'ElevenLabs terms of service',
-  google: 'Google Cloud Text-to-Speech terms of service',
+  azure: 'Azure Speech service terms (free F0 tier: 3,000 characters per request)',
+  elevenlabs: 'ElevenLabs terms of service (free tier is non-commercial and requires attribution)',
+  google: 'Google Cloud Text-to-Speech terms of service (free monthly allowance per voice family)',
 });
 
 const LABELS = Object.freeze({ piper: 'piper', azure: 'Azure', elevenlabs: 'ElevenLabs', google: 'Google' });
@@ -188,6 +190,8 @@ const MESSAGES = Object.freeze({
   elevenlabs_key_missing: 'ElevenLabs narration needs an API key; configure the tts section with /video-generation.',
   google_key_missing: 'Google narration needs an API key; configure the tts section with /video-generation.',
   azure_key_invalid: 'An Azure speech key is stored as <region>:<key>; store it again with /login.',
+  azure_sentence_too_long: 'One sentence of this section is longer than the 3,000 characters an Azure F0 request accepts, so nothing was narrated; split it into shorter sentences.',
+  language_invalid: 'A narration language must be a locale such as `en`, `es` or `pt-BR`.',
   probe_failed: 'The narrated audio duration could not be read.',
 });
 
@@ -471,16 +475,127 @@ function azureToken(token, set) {
 
 // The whole SSML body of one section. The text is the `markup_text` when the script asks for one,
 // and it is a text node either way.
-function azureSsml(voice, section) {
+function azureSsml(voice, section, language, source = null) {
   const cues = section.cues;
   const set = stressSet(cues);
-  const source = cues.markupText === null ? section.text : cues.markupText;
-  const body = wordsOf(source).map((token) => azureToken(token, set)).join(' ');
+  const text = source === null ? (cues.markupText === null ? section.text : cues.markupText) : source;
+  const body = wordsOf(text).map((token) => azureToken(token, set)).join(' ');
   const attributes = prosodyAttributes(cues);
   const inner = attributes.length === 0 ? body : `<prosody ${attributes.join(' ')}>${body}</prosody>`;
-  return `<speak version="1.0" xmlns="${SSML_NAMESPACE}" xml:lang="${AZURE_LANG}">`
+  const lang = isNonblankString(language) ? language : AZURE_LANG;
+  return `<speak version="1.0" xmlns="${SSML_NAMESPACE}" xml:lang="${escapeXml(lang)}">`
     + `<voice name="${escapeXml(voice)}">${breakTag(cues.leadIn)}${inner}${breakTag(cues.tail)}</voice>`
     + '</speak>';
+}
+
+// A sentence ends at its terminal punctuation followed by a space or the end of the text, or at a
+// line break: the same splitter Google's bound uses, mirrored for Azure's 3,000-character cap.
+const SENTENCE_END = /[.!?…]+(?=\s|$)|\n/gu;
+
+function sentencesOf(text) {
+  const sentences = [];
+  let start = 0;
+  for (const match of text.matchAll(SENTENCE_END)) {
+    const sentence = text.slice(start, match.index + match[0].length).trim();
+    if (sentence !== '') sentences.push(sentence);
+    start = match.index + match[0].length;
+  }
+  const rest = text.slice(start).trim();
+  if (rest !== '') sentences.push(rest);
+  return sentences;
+}
+
+// Split one Azure section into request-sized parts at sentence boundaries, counting the complete
+// SSML body against the F0 3,000-character per-request cap. A single sentence past the cap is
+// refused whole rather than cut.
+function azureParts(voice, section, language) {
+  const source = section.cues.markupText === null ? section.text : section.cues.markupText;
+  if (azureSsml(voice, section, language, source).length <= AZURE_MAX_CHARS) return [source];
+  const parts = [];
+  let current = '';
+  for (const sentence of sentencesOf(source)) {
+    const candidate = current === '' ? sentence : `${current} ${sentence}`;
+    if (azureSsml(voice, section, language, candidate).length <= AZURE_MAX_CHARS) {
+      current = candidate;
+      continue;
+    }
+    if (current !== '') {
+      parts.push(current);
+      current = '';
+    }
+    if (azureSsml(voice, section, language, sentence).length > AZURE_MAX_CHARS) {
+      throw refuse('azure_sentence_too_long');
+    }
+    current = sentence;
+  }
+  if (current !== '') parts.push(current);
+  return parts;
+}
+
+// The language an Azure voice states, from the <lang>-<region>-<name> shape; the fallback only
+// applies to a name that carries no locale prefix at all.
+function azureVoiceLanguage(voice) {
+  const parts = String(voice).split('-');
+  if (parts.length >= 2 && /^[A-Za-z]{2,3}$/.test(parts[0]) && /^[A-Za-z]{2}$/.test(parts[1])) {
+    return `${parts[0]}-${parts[1]}`;
+  }
+  if (parts.length >= 1 && /^[A-Za-z]{2,3}$/.test(parts[0])) return parts[0];
+  return AZURE_LANG;
+}
+
+function googleVoiceLanguage(voice) {
+  const parts = String(voice).split('-');
+  if (parts.length >= 2 && /^[a-z]{2,3}$/.test(parts[0]) && /^[A-Z]{2}$/.test(parts[1])) {
+    return `${parts[0]}-${parts[1]}`;
+  }
+  return null;
+}
+
+function piperVoiceLanguage(voice) {
+  const first = String(voice).split('-')[0];
+  const candidate = first.replace(/_/g, '-');
+  return isLocale(candidate) ? candidate : null;
+}
+
+// Join the WAV answers of several Azure parts into ONE valid RIFF file: the first format chunk plus
+// the concatenated data chunks. Synthetic bytes that are not RIFF are joined in request order so a
+// fake transport still observes every part.
+function concatAudioChunks(chunks) {
+  if (chunks.length === 1) return chunks[0];
+  const parsed = chunks.map((chunk) => {
+    if (chunk.length < 12 || chunk.toString('latin1', 0, 4) !== 'RIFF' || chunk.toString('latin1', 8, 12) !== 'WAVE') {
+      return null;
+    }
+    let offset = 12;
+    let format = null;
+    const data = [];
+    while (offset + 8 <= chunk.length) {
+      const id = chunk.toString('latin1', offset, offset + 4);
+      const size = chunk.readUInt32LE(offset + 4);
+      const start = offset + 8;
+      const end = Math.min(chunk.length, start + size);
+      if (id === 'fmt ' && format === null) format = chunk.subarray(start, end);
+      if (id === 'data') data.push(chunk.subarray(start, end));
+      offset = start + size + (size % 2);
+    }
+    if (format === null || data.length === 0) return null;
+    return { format, pcm: Buffer.concat(data) };
+  });
+  if (parsed.some((entry) => entry === null)) return Buffer.concat(chunks);
+  const format = parsed[0].format;
+  const pcm = Buffer.concat(parsed.map((entry) => entry.pcm));
+  const header = Buffer.alloc(12);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(4 + (8 + format.length) + (8 + pcm.length) + ((format.length % 2) ? 1 : 0), 4);
+  header.write('WAVE', 8, 'latin1');
+  const fmtHeader = Buffer.alloc(8);
+  fmtHeader.write('fmt ', 0, 'latin1');
+  fmtHeader.writeUInt32LE(format.length, 4);
+  const fmtPad = format.length % 2 === 1 ? Buffer.from([0]) : Buffer.alloc(0);
+  const dataHeader = Buffer.alloc(8);
+  dataHeader.write('data', 0, 'latin1');
+  dataHeader.writeUInt32LE(pcm.length, 4);
+  return Buffer.concat([header, fmtHeader, format, fmtPad, dataHeader, pcm]);
 }
 
 function azureUrl(region) {
@@ -661,18 +776,21 @@ async function piperAudio({ run, cache, plan, section }) {
   });
 }
 
-async function azureAudio({ fetchImpl, cache, credential, voice, section }) {
-  const bytes = await requestAudio(fetchImpl, LABELS[AZURE], azureUrl(credential.region), {
-    method: 'POST',
-    headers: {
-      [AZURE_KEY_HEADER]: credential.key,
-      'Content-Type': AZURE_CONTENT_TYPE,
-      'X-Microsoft-OutputFormat': AZURE_OUTPUT_FORMAT,
-    },
-    body: azureSsml(voice, section),
-    redirect: 'error',
-  });
-  return cache.put({ bytes, source: `tts:${AZURE}`, licence: LICENCES.azure });
+async function azureAudio({ fetchImpl, cache, credential, voice, section, language }) {
+  const chunks = [];
+  for (const part of azureParts(voice, section, language)) {
+    chunks.push(await requestAudio(fetchImpl, LABELS[AZURE], azureUrl(credential.region), {
+      method: 'POST',
+      headers: {
+        [AZURE_KEY_HEADER]: credential.key,
+        'Content-Type': AZURE_CONTENT_TYPE,
+        'X-Microsoft-OutputFormat': AZURE_OUTPUT_FORMAT,
+      },
+      body: azureSsml(voice, section, language, part),
+      redirect: 'error',
+    }));
+  }
+  return cache.put({ bytes: concatAudioChunks(chunks), source: `tts:${AZURE}`, licence: LICENCES.azure });
 }
 
 async function elevenlabsAudio({ fetchImpl, cache, key, voice, section }) {
@@ -715,13 +833,13 @@ async function readDuration(probe, file) {
 // ONE entry per narrated section, each naming the cache file its digest verified. `describe` is the
 // provider's own provenance for a section (the family, the characters spent and the allowance note
 // of Google); a provider without one records exactly the fields above.
-async function collect({ provider, voice, sections, sample, cache, probe, licence, synthesize, describe = null }) {
+async function collect({ provider, voice, sections, sample, language, cache, probe, licence, synthesize, describe = null }) {
   const entries = [];
   for (const section of sections) {
     const digest = await synthesize(section);
     const file = cache.resolve(digest);
     const duration = await readDuration(probe, file);
-    const entry = {
+    const entry: any = {
       id: section.id,
       digest,
       path: file,
@@ -731,10 +849,13 @@ async function collect({ provider, voice, sections, sample, cache, probe, licenc
       duration,
       licence,
     };
+    if (isNonblankString(language)) entry.language = language;
     if (describe !== null) Object.assign(entry, describe(section));
     entries.push(entry);
   }
-  return { provider, voice, sample, sections: entries };
+  const answer: any = { provider, voice, sample, sections: entries };
+  if (isNonblankString(language)) answer.language = language;
+  return answer;
 }
 
 /**
@@ -744,6 +865,7 @@ async function collect({ provider, voice, sections, sample, cache, probe, licenc
  */
 type NarrateSeam = {
   provider?: any;
+  language?: any;
   sections?: any;
   voice?: any;
   cache?: any;
@@ -759,6 +881,7 @@ async function narrate(options: NarrateSeam = {}) {
   const input: NarrateSeam = isObject(options) ? options : {};
   const provider = input.provider;
   if (!PROVIDERS.includes(provider)) throw refuse('provider_unknown');
+  if (input.language !== undefined && !isLocale(input.language)) throw refuse('language_invalid');
 
   const sections = readSections(input.sections);
   const voice = checkedVoice(provider, input.voice);
@@ -770,11 +893,13 @@ async function narrate(options: NarrateSeam = {}) {
   if (provider === PIPER) {
     const run = checkedFunction(input.run, 'runner_invalid');
     const plan = piperPlan(input.installRoot, voice);
+    const language = isNonblankString(input.language) ? input.language : piperVoiceLanguage(voice);
     return collect({
       provider,
       voice,
       sections: batch,
       sample,
+      language,
       cache,
       probe,
       licence: plan.licence,
@@ -788,26 +913,30 @@ async function narrate(options: NarrateSeam = {}) {
 
   if (provider === AZURE) {
     const credential = azureCredential(key);
+    const language = isNonblankString(input.language) ? input.language : azureVoiceLanguage(voice);
     return collect({
       provider,
       voice,
       sections: batch,
       sample,
+      language,
       cache,
       probe,
       licence: LICENCES.azure,
-      synthesize: (section) => azureAudio({ fetchImpl, cache, credential, voice, section }),
+      synthesize: (section) => azureAudio({ fetchImpl, cache, credential, voice, section, language }),
     });
   }
 
   if (provider === GOOGLE) {
     const provenanceOf = (section) => googleTts.provenance({ key, voice, text: punctuatedText(section) });
     const described = batch.map((section) => provenanceOf(section));
+    const language = isNonblankString(input.language) ? input.language : googleVoiceLanguage(voice);
     const answer = await collect({
       provider,
       voice: described[0].voice,
       sections: batch,
       sample,
+      language,
       cache,
       probe,
       licence: LICENCES.google,
@@ -830,6 +959,7 @@ async function narrate(options: NarrateSeam = {}) {
     voice,
     sections: batch,
     sample,
+    language: isNonblankString(input.language) ? input.language : undefined,
     cache,
     probe,
     licence: LICENCES.elevenlabs,

@@ -103,6 +103,7 @@ const hyperframesEngine = require('./compose/hyperframes.ts');
 const piperCatalog = require('./piper/catalog.ts');
 const piperEngine = require('./piper/engine.ts');
 const piperInstall = require('./piper/install.ts');
+const piperStore = require('./piper/store.ts');
 const { createReadiness } = require('./readiness.ts');
 const resolve = require('./resolve.ts');
 const { createRunner } = require('./runner.ts');
@@ -1184,11 +1185,11 @@ function installPlatform() {
 // Every file a Piper install fetches, in the order it fetches them (the binary first when one is
 // installed, then each voice's own pair), in the shared formatter's file shape. The formatter states
 // the licence and the digest policy ONCE, so seven files do not print seven of each.
-function piperFilesOf(catalog) {
+function piperFilesOf(catalog, installedVoiceIds = new Set()) {
   const files = [];
   const voices = isPlainObject(catalog) && Array.isArray(catalog.voices) ? catalog.voices : [];
   for (const voice of voices) {
-    if (!isPlainObject(voice)) continue;
+    if (!isPlainObject(voice) || installedVoiceIds.has(voice.id)) continue;
     const voiceFiles = Array.isArray(voice.files) ? voice.files : [];
     for (const file of voiceFiles) {
       if (!isPlainObject(file)) continue;
@@ -1270,6 +1271,27 @@ function createInstaller({ installRoot, catalog, fetchImpl, platform, resolveEng
   const binaryInstall = typeof installBinary === 'function' ? installBinary : piperInstall.installBinary;
   const voiceInstall = typeof installVoice === 'function' ? installVoice : piperInstall.installVoice;
 
+  // The piper store is the source of truth for what is already on disk: an already-installed voice
+  // is skipped (and never listed as a pending download), so a second install or a partial install
+  // downloads only what is missing.
+  function installedVoiceIds() {
+    try {
+      const listed = piperStore.listInstalled(installRoot, catalog);
+      const voices = isPlainObject(listed) && Array.isArray(listed.voices) ? listed.voices : [];
+      return new Set(voices.map((voice) => voice.id).filter((id) => typeof id === 'string'));
+    } catch {
+      return new Set();
+    }
+  }
+
+  function binaryInstalled() {
+    try {
+      return piperStore.isInstalled(installRoot, { platform: hostPlatform }) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   // The Wan layers, built once, with the same runner and transport the voice install uses. `agentDir`
   // and `detect` are the seams a suite drives it through; the real deps give neither, and the agent
   // directory is the one the video roots document above `installRoot`.
@@ -1349,9 +1371,17 @@ function createInstaller({ installRoot, catalog, fetchImpl, platform, resolveEng
   async function installVoices(options: InstallCallOptions) {
     const shared = sharedOf(options);
     const voices = isPlainObject(catalog) && Array.isArray(catalog.voices) ? catalog.voices : [];
+    const installed = installedVoiceIds();
     for (const voice of voices) {
       if (!isPlainObject(voice) || typeof voice.id !== 'string') continue;
-      await voiceInstall({ ...shared, voice: voice.id });
+      if (installed.has(voice.id)) continue;
+      try {
+        await voiceInstall({ ...shared, voice: voice.id });
+      } catch (error) {
+        // A voice another attempt installed between the check and the call is already satisfied.
+        if (isPlainObject(error) && error.code === 'install_already') continue;
+        throw error;
+      }
     }
   }
 
@@ -1365,22 +1395,24 @@ function createInstaller({ installRoot, catalog, fetchImpl, platform, resolveEng
       }
       if (isWan(optionId)) return wan.confirmation(optionId);
       if (optionId !== 'piper') return null;
+      const installedVoices = installedVoiceIds();
       if (await resolveOnce() !== null) {
-        return { mode: 'voices', lines: sharedConfirmationLines({ files: piperFilesOf(catalog) }) };
+        return { mode: 'voices', lines: sharedConfirmationLines({ files: piperFilesOf(catalog, installedVoices) }) };
       }
       // Both paths continue into the voices, so both confirmations name every voice file that will
       // be downloaded, in ONE call: a confirmation that stopped at the engine would authorize less
       // than it runs, and one call per file would repeat the licence and the digest.
       const row = pinnedRow(catalog, hostPlatform);
       if (row !== null) {
-        return { mode: 'native', lines: sharedConfirmationLines({ files: [piperRowFile(row), ...piperFilesOf(catalog)] }) };
+        const files = binaryInstalled() ? [] : [piperRowFile(row)];
+        return { mode: 'native', lines: sharedConfirmationLines({ files: [...files, ...piperFilesOf(catalog, installedVoices)] }) };
       }
       const installer = await detectOnce();
       if (installer === null) return null;
       return {
         mode: 'engine',
         command: installer.command,
-        lines: [piperEngine.installerInstallSentence(installer), ...sharedConfirmationLines({ files: piperFilesOf(catalog) })],
+        lines: [piperEngine.installerInstallSentence(installer), ...sharedConfirmationLines({ files: piperFilesOf(catalog, installedVoices) })],
       };
     },
     async install(optionId, options: InstallCallOptions = {}) {
@@ -1393,7 +1425,13 @@ function createInstaller({ installRoot, catalog, fetchImpl, platform, resolveEng
       }
       const row = pinnedRow(catalog, hostPlatform);
       if (row !== null) {
-        await binaryInstall(sharedOf(settings));
+        if (!binaryInstalled()) {
+          try {
+            await binaryInstall(sharedOf(settings));
+          } catch (error) {
+            if (!(isPlainObject(error) && error.code === 'install_already')) throw error;
+          }
+        }
         await installVoices(settings);
         return { mode: 'native' };
       }

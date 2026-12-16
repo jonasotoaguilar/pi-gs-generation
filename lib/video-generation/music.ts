@@ -19,6 +19,9 @@
 // other host and no non-default port is accepted, and the candidates are sorted deterministically
 // by title then by id so the order never depends on the order a response happened to arrive in.
 //
+// FREESOUND API TERMS: API access is non-commercial; each sound carries its own licence, which is
+// why every candidate and fetched entry records that licence and its URL beside the note below.
+//
 // THE LICENCE GATE: the output of this slice may be published, so the licence is classified from
 // its OWN URL and never from a label a caller supplies. CC0 and CC BY are ACCEPTED; every
 // NonCommercial licence, every NoDerivatives and ShareAlike licence, `Sampling+` and every licence
@@ -66,6 +69,8 @@
 
 const { WorkspaceError } = require('./errors.ts');
 const redact = require('./redact.ts');
+
+const FREESOUND_API_NOTE = 'Freesound API use is non-commercial; each sound carries its own licence.';
 
 // ONE fixed sentence per refusal. Nothing from a URL, a response, a payload or a key is formatted
 // in, and no path of a caller is ever part of an answer.
@@ -256,6 +261,7 @@ function candidateOf(item) {
     previewUrl,
     licence: licence.licence,
     licenceUrl: licence.url,
+    licenceNote: FREESOUND_API_NOTE,
     attribution: licence.attributionRequired ? attributionOf(title, author, licence) : null,
   };
 }
@@ -507,6 +513,7 @@ function fetchResult({ digest, file, checked, author }) {
     source: checked.previewUrl,
     licence: checked.licence,
     licenceUrl: checked.licenceUrl,
+    licenceNote: FREESOUND_API_NOTE,
     author,
     attribution: checked.attribution,
     duration: checked.duration,

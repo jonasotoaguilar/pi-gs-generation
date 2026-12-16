@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { PROFILES } = require('./compose/profiles.ts');
+const { TARGETS } = require('./publish.ts');
 const { WorkspaceError } = require('./errors.ts');
 
 // The source name one supplied asset records. It is not a URL, a provider or a licence: the file is
@@ -211,13 +212,44 @@ function extensionFor(kind, name) {
   return FALLBACK_EXTENSION[kind];
 }
 
-// The frame a production targets, from the platform its `plan` artifact names and the ONE shape table
-// `lib` already holds: `compose/profiles.ts` carries the sizes the render itself encodes. A platform
-// that table does not name has no frame here — this module never invents one.
-function frameFor(platform) {
-  if (typeof platform !== 'string' || !Object.prototype.hasOwnProperty.call(PROFILES, platform)) return null;
-  const profile = PROFILES[platform];
+// The shapes a platform/target name allows, from the ONE knowledge the profiles and publish target
+// table already own. A direct shape name is its own single shape; a publish target takes the shapes
+// that row declares; `instagram-feed` is the feed's 4:5 or 1:1 pair. Anything else has no frame.
+function shapesForPlatform(platform) {
+  if (typeof platform !== 'string') return null;
+  if (Object.prototype.hasOwnProperty.call(PROFILES, platform)) return [platform];
+  if (platform === 'instagram-feed') return ['4:5', '1:1'];
+  if (Object.prototype.hasOwnProperty.call(TARGETS, platform)) return TARGETS[platform].shapes;
+  return null;
+}
+
+function frameOf(aspect) {
+  const profile = PROFILES[aspect];
   return { width: profile.width, height: profile.height };
+}
+
+// The frame a production targets, from the platform its `plan` artifact names and the shapes that
+// table allows. When the platform allows several shapes, a picture whose ratio matches one of them
+// is measured against that shape; otherwise the nearest allowed shape is the frame it is padded to.
+function frameFor(platform, width, height) {
+  const shapes = shapesForPlatform(platform);
+  if (shapes === null || shapes.length === 0) return null;
+  if (isPositiveInteger(width) && isPositiveInteger(height)) {
+    const exact = shapes.find((aspect) => PROFILES[aspect].width * height === PROFILES[aspect].height * width);
+    if (exact !== undefined) return frameOf(exact);
+    const ratio = width / height;
+    let nearest = shapes[0];
+    let distance = Math.abs(PROFILES[nearest].width / PROFILES[nearest].height - ratio);
+    for (const aspect of shapes.slice(1)) {
+      const next = Math.abs(PROFILES[aspect].width / PROFILES[aspect].height - ratio);
+      if (next < distance) {
+        nearest = aspect;
+        distance = next;
+      }
+    }
+    return frameOf(nearest);
+  }
+  return frameOf(shapes[0]);
 }
 
 // Whether the picture the probe measured will look sharp in that frame, as ONE verdict:
@@ -232,7 +264,7 @@ function frameFor(platform) {
 // The compose chain is what gives these names their meaning: it scales the picture DOWN into the
 // frame, pads the remainder, and doubles it once more before a still motion.
 function fitOf({ width, height, platform }: { width?: any; height?: any; platform?: any } = {}) {
-  const frame = frameFor(platform);
+  const frame = frameFor(platform, width, height);
   if (frame === null || !isPositiveInteger(width) || !isPositiveInteger(height)) return { state: 'not_checked' };
   // The shapes are compared by cross-multiplication of two integers, so no rounding can call two
   // different shapes equal.

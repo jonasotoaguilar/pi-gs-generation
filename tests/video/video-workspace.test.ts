@@ -366,6 +366,40 @@ describe('validating one artifact', () => {
     ]);
   });
 
+  test('the deterministic plan fields are optional and validated with fixed sentences when present', () => {
+    const base = validArtifact('plan');
+    assert.deepEqual(validateArtifact('plan', base), base, 'an old plan with none of the optional fields stays valid');
+    const full = {
+      ...base,
+      shape: '4:5',
+      duration_class: 'short',
+      languages: ['es', 'en', 'pt-BR', 'zh-Hans'],
+      style: 'documentary',
+      tone: 'warm',
+      audience: 'people who cook',
+      cta: 'Subscribe for the next one',
+      captions: 'both',
+      extra_optional_fact: 'passes through untouched',
+    };
+    assert.deepEqual(validateArtifact('plan', full), full);
+
+    const invalid: [Record<string, any>, string][] = [
+      [{ shape: '4:3' }, 'The plan artifact is invalid: `shape` must be one of `16:9`, `9:16`, `1:1`, `4:5`, `21:9`.'],
+      [{ duration_class: 'medium' }, 'The plan artifact is invalid: `duration_class` must be one of `short`, `long`.'],
+      [{ languages: [] }, 'The plan artifact is invalid: `languages` must be a non-empty array of locale strings.'],
+      [{ languages: ['es', 'not_a_locale'] }, 'The plan artifact is invalid: `languages` must be a non-empty array of locale strings.'],
+      [{ languages: 'es' }, 'The plan artifact is invalid: `languages` must be a non-empty array of locale strings.'],
+      [{ style: '' }, 'The plan artifact is invalid: `style` must be a non-empty string.'],
+      [{ tone: 7 }, 'The plan artifact is invalid: `tone` must be a non-empty string.'],
+      [{ audience: ' ' }, 'The plan artifact is invalid: `audience` must be a non-empty string.'],
+      [{ cta: null }, 'The plan artifact is invalid: `cta` must be a non-empty string.'],
+      [{ captions: 'always' }, 'The plan artifact is invalid: `captions` must be one of `burn`, `sidecar`, `both`, `none`.'],
+    ];
+    for (const [patch, message] of invalid) {
+      refuses(() => validateArtifact('plan', { ...base, ...patch }), message, 'invalid_field');
+    }
+  });
+
   test('no schema library is involved: every import is a Node builtin or a sibling', () => {
     const dir = path.join(__dirname, '..', '..', 'lib', 'video-generation');
     const sources = (directory) => fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

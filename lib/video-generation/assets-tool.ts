@@ -64,12 +64,19 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { detectGpu } = require('../shared/gpu-detect.ts');
-const { ARTIFACT_NAMES, findArtifact, validateArtifact } = require('./artifacts.ts');
+const {
+  ARTIFACT_NAMES,
+  findArtifact,
+  isUserLocalizedArtifact,
+  localizedBaseOf,
+  validateArtifact,
+} = require('./artifacts.ts');
 const auth = require('./auth.ts');
 const { createCache } = require('./cache.ts');
 const { sha256File } = require('./digest.ts');
 const { WorkspaceError } = require('./errors.ts');
 const fileImport = require('./file-import.ts');
+const { isLocale } = require('./locale.ts');
 const generate = require('./generate.ts');
 const music = require('./music.ts');
 const narration = require('./narration.ts');
@@ -165,6 +172,7 @@ const ACCEPTED_PARAMETERS = new Set([
   'size',
   'from_asset',
   'confirm',
+  'language',
 ]);
 
 // The two operations that work on a stock provider. The `video` section rule reads this list: under a
@@ -206,7 +214,7 @@ function musicOptionMessage(option, needed) {
 
 const DESCRIPTION = [
   'Prepare the assets of one video production and check that its configured options are ready before any work starts.',
-  `\`operation\` selects the work: \`preflight\` reports whether the asked sections have a ready option; \`status\` lists this project's productions or resumes one; \`artifact_write\` and \`artifact_read\` read and write the plan, script, scene_plan, timeline and publish documents; \`stock_search\` and \`stock_fetch\` find and download free stock footage and stills; \`narrate\` turns script sections into voice audio; \`music_search\`, \`music_fetch\` and \`music_synthesize\` find a royalty-free track or synthesize a cut-aligned bed; \`file_import\` copies ONE file of the person's own into the production; \`video_generate\` makes ONE local Wan clip with the model the \`video\` section chose; \`publish_package\` copies the finished render and its metadata into one folder per target the \`publish\` artifact names.`,
+  `\`operation\` selects the work: \`preflight\` reports whether the asked sections have a ready option; \`status\` lists this project's productions or resumes one; \`artifact_write\` and \`artifact_read\` read and write the plan, script, scene_plan, timeline and publish documents, with a locale suffix such as \`script.es\` or \`timeline.pt-BR\` for localized script and timeline names; \`stock_search\` and \`stock_fetch\` find and download free stock footage and stills; \`narrate\` turns script sections into voice audio, optionally in a declared \`language\`; \`music_search\`, \`music_fetch\` and \`music_synthesize\` find a royalty-free track or synthesize a cut-aligned bed; \`file_import\` copies ONE file of the person's own into the production; \`video_generate\` makes ONE local Wan clip with the model the \`video\` section chose; \`publish_package\` copies the finished render and its metadata into one folder per target the \`publish\` artifact names, including its sidecar captions and any localized renders.`,
   'No operation takes a provider, an engine or an option: the option of each section is the one configured for this project or globally, else the first ready one, and `/video-generation` is where a person sets it. Every operation except `preflight`, `status`, `artifact_read`, `file_import` and `publish_package` checks its own section first and refuses with the remedy sentence when that section is not ready, so a missing option never surfaces in a later phase. Stock retrieval and local generation are exclusive: `stock_search` and `stock_fetch` refuse under a local Wan model, and `video_generate` refuses under a stock one.',
   'Retrieved files are recorded in the production workspace under `<project>/.pi/video/<slug>/assets/` and listed in `assets.json` with their digest, source and licence; a file the person supplied is recorded with its digest, its own name and size, and no licence claim. The shared cache is never named in an answer. A package is written under `<project>/.pi/video/<slug>/publish/<target>/` and nothing is ever uploaded or scheduled.',
 ].join(' ');
@@ -216,8 +224,8 @@ const DESCRIPTION = [
 const OPERATION_DESCRIPTION = `What to do: one of ${OPERATIONS.map((operation) => `\`${operation}\``).join(', ')}.`;
 const SECTIONS_DESCRIPTION = `With \`preflight\`, the sections to check, in any order: ${sectionIds.map((id) => `\`${id}\``).join(', ')}; omit the parameter to check all of them. With \`narrate\`, the script sections to narrate, each \`{ id, text, delivery? }\`, where \`delivery\` may carry \`rate\`, \`intensity\`, \`stress_words\`, \`lead_in_seconds\`, \`tail_seconds\` or \`markup_text\`.`;
 const SLUG_DESCRIPTION = 'The production, one path segment: lowercase letters, digits, dashes and dots. Required by every operation except `preflight`, and optional for `status`, which resumes that production when it is given.';
-const NAME_DESCRIPTION = 'The artifact name: `plan`, `script`, `scene_plan`, `timeline` or `publish` when writing, and any of the seven artifacts when reading. `assets` and `render` are written by tools and cannot be written here.';
-const CONTENT_DESCRIPTION = 'The artifact document, a JSON object. `plan` carries `title`, `platform` and `target_duration`; `script` carries `title` and `scenes`; `scene_plan` carries `scenes`; `timeline` carries `segments`, `width`, `height` and `fps`; `publish` carries `targets`, `title` and `description`, and may carry `tags`, `chapters`, `thumbnail` and `notes`. The validator refuses the first field that is missing or of the wrong type.';
+const NAME_DESCRIPTION = 'The artifact name: `plan`, `script`, `scene_plan`, `timeline` or `publish` when writing, and any of the seven artifacts when reading. `script` and `timeline` also accept a locale suffix as `<name>.<lang>` (for example `timeline.pt-BR`), stored as `timeline.pt-BR.json`. `assets` and `render` are written by tools and cannot be written here.';
+const CONTENT_DESCRIPTION = 'The artifact document, a JSON object. `plan` carries `title`, `platform` and `target_duration` and may carry `shape`, `duration_class`, `languages`, `style`, `tone`, `audience`, `cta` and `captions`; `script` carries `title` and `scenes`; `scene_plan` carries `scenes`; `timeline` carries `segments`, `width`, `height` and `fps` and may carry `audio`, `captions_mode` and `caption_style`; `publish` carries `targets`, `title` and `description`, and may carry `tags`, `chapters`, `thumbnail` and `notes`. The validator refuses the first field that is missing or of the wrong type.';
 const REPLACE_DESCRIPTION = 'Optional, `artifact_write` only: true replaces an artifact that already exists. Without it an existing artifact is never overwritten.';
 const KIND_DESCRIPTION = 'The media to search for: `video` for footage or `image` for a still.';
 const QUERY_DESCRIPTION = 'What to search for, in words.';
@@ -239,6 +247,7 @@ const SECONDS_DESCRIPTION = 'Optional, `video_generate` only: the clip length in
 const SIZE_DESCRIPTION = 'Optional, `video_generate` only: one of the installed model\'s own presets, written as `<width>x<height>`; the answer to the confirmation call names the list. Both sides are snapped to multiples of 16.';
 const FROM_ASSET_DESCRIPTION = 'Optional, `video_generate` only: the id of a still already recorded in this production, for an image-to-video entry. The text-only entries refuse it.';
 const CONFIRM_DESCRIPTION = 'Optional, `video_generate` only: true generates the clip. Without it the operation answers `confirmation_required` with the model, the frame count and the size, so a local generation that runs slowly is approved first. Nothing is remembered between calls.';
+const LANGUAGE_DESCRIPTION = 'Optional, `narrate` only: the narration language as a locale such as `en`, `es` or `pt-BR`. Omit it and the provider voice\'s own locale is used where the provider states one.';
 
 function parametersFor() {
   return {
@@ -275,6 +284,7 @@ function parametersFor() {
       size: { type: 'string', optional: true, description: SIZE_DESCRIPTION },
       from_asset: { type: 'string', optional: true, description: FROM_ASSET_DESCRIPTION },
       confirm: { type: 'boolean', optional: true, description: CONFIRM_DESCRIPTION },
+      language: { type: 'string', optional: true, description: LANGUAGE_DESCRIPTION },
     },
     required: ['operation'],
     additionalProperties: false,
@@ -435,7 +445,9 @@ async function runPreflight({ sections, wire }) {
     },
   });
   const states = new Map();
-  for (const optionId of asked) states.set(optionId, await wire.readiness.probe(optionId));
+  // Every read/preflight/gate probe is OFFLINE: a doctor that reported state must never fetch or
+  // install the HyperFrames package while answering whether it is ready.
+  for (const optionId of asked) states.set(optionId, await wire.readiness.probe(optionId, { offline: true }));
   return preflight({
     sections,
     settings: wire.settings,
@@ -476,6 +488,12 @@ function workspaceFor(wire, slug) {
 }
 
 function writableArtifact(name) {
+  const localizedBase = localizedBaseOf(name);
+  if (localizedBase !== null) {
+    if (TOOL_WRITTEN_ARTIFACTS.includes(localizedBase)) refuse('artifact_tool_written', MESSAGES.artifact_tool_written);
+    if (!isUserLocalizedArtifact(name)) refuse('artifact_not_writable', MESSAGES.artifact_not_writable);
+    return name;
+  }
   if (TOOL_WRITTEN_ARTIFACTS.includes(name)) refuse('artifact_tool_written', MESSAGES.artifact_tool_written);
   if (!WRITABLE_ARTIFACTS.includes(name)) refuse('artifact_not_writable', MESSAGES.artifact_not_writable);
   return name;
@@ -554,8 +572,9 @@ function assetRecord({ id, file, digest, entry }) {
 // What the model is told about one recorded asset: its identity, where it landed, its digest, its
 // licence and the facts a later phase reads. No cache path, no producer internals.
 function publicAsset(record) {
-  const asset: { id: any; file: any; digest: any; licence?: any; duration?: any; width?: any; height?: any } = { id: record.id, file: record.file, digest: record.digest };
+  const asset: { id: any; file: any; digest: any; licence?: any; licenceNote?: any; duration?: any; width?: any; height?: any } = { id: record.id, file: record.file, digest: record.digest };
   if (record.licence !== undefined) asset.licence = record.licence;
+  if (isNonblankString(record.licenceNote)) asset.licenceNote = record.licenceNote;
   for (const key of ['duration', 'width', 'height']) {
     if (typeof record[key] === 'number' && Number.isFinite(record[key])) asset[key] = record[key];
   }
@@ -595,7 +614,9 @@ function recordAssets({ workspace, cache, entries }) {
     const stored = materializeAsset({ entry, workspace, cache, name });
     const record = assetRecord({
       id: fresh ? name.slice(0, name.length - extension.length) : id,
-      file: stored.file,
+      // The manifest records the BARE basename inside `assets/`; the absolute path the
+      // materialization happened to use is internal and never crosses into `assets.json`.
+      file: path.basename(stored.file),
       digest: stored.digest,
       entry,
     });
@@ -706,6 +727,10 @@ function performArtifactWrite({ input, wire }) {
 
 function performArtifactRead({ input, wire }) {
   const workspace = workspaceFor(wire, input.slug);
+  const localizedBase = localizedBaseOf(input.name);
+  if (localizedBase !== null && !isUserLocalizedArtifact(input.name)) {
+    throw new WorkspaceError('unknown_artifact', `The video workspace has no artifact named \`${String(input.name)}\`.`);
+  }
   const name = findArtifact(input.name).name;
   const content = workspace.read(name);
   const text = [
@@ -740,6 +765,7 @@ function recordedText({ operation, section, option, assets, detailOf = null }) {
     const facts = [];
     if (typeof asset.kind === 'string' && asset.kind !== '') facts.push(asset.kind);
     if (asset.licence !== undefined) facts.push(asset.licence);
+    if (asset.licenceNote !== undefined) facts.push(asset.licenceNote);
     if (asset.duration !== undefined) facts.push(`${asset.duration} s`);
     if (asset.width !== undefined && asset.height !== undefined) facts.push(`${asset.width}x${asset.height}`);
     lines.push(`- ${asset.id} · ${facts.join(' · ')}`);
@@ -797,12 +823,16 @@ async function performStockFetch({ input, wire }) {
 
 async function performNarrate({ input, wire }) {
   const { section, option } = await gate({ operation: 'narrate', wire });
+  if (input.language !== undefined && !isLocale(input.language)) {
+    refuse('language_invalid', narration.MESSAGES.language_invalid);
+  }
   const workspace = workspaceFor(wire, input.slug);
   const answer = await wire.narrate({
     provider: option,
     voice: input.voice,
     sections: input.sections,
     sample: input.sample === true,
+    language: input.language,
     cache: wire.cache,
     probe: wire.probe,
     run: wire.run,
@@ -812,7 +842,10 @@ async function performNarrate({ input, wire }) {
   });
   const entries = isObject(answer) && Array.isArray(answer.sections) ? answer.sections : [];
   const assets = recordAssets({ workspace, cache: wire.cache, entries });
-  const details = {
+  const narratorLanguage = isObject(answer) && isNonblankString(answer.language)
+    ? answer.language
+    : (isNonblankString(input.language) ? input.language : undefined);
+  const details: any = {
     section,
     option,
     provider: isObject(answer) ? answer.provider : option,
@@ -820,6 +853,7 @@ async function performNarrate({ input, wire }) {
     sample: input.sample === true,
     assets,
   };
+  if (narratorLanguage !== undefined) details.language = narratorLanguage;
   return {
     content: [{ type: 'text', text: recordedText({ operation: 'narrate', section, option, assets }) }],
     details,
@@ -977,7 +1011,14 @@ function recordedAsset(workspace, id) {
   const manifest = workspace.read('assets');
   const rows = isObject(manifest) && Array.isArray(manifest.assets) ? manifest.assets : [];
   const found = rows.find((row) => isObject(row) && row.id === id);
-  return found ?? null;
+  if (found === undefined) return null;
+  if (!isNonblankString(found.file)) return found;
+  // The manifest records the bare basename inside `assets/`; the generator needs the path to the
+  // file this production holds. An older manifest that carried an absolute path still resolves.
+  const file = path.isAbsolute(found.file)
+    ? found.file
+    : path.join(workspace.assetsDir, path.basename(found.file));
+  return { ...found, file };
 }
 
 // What a generated clip's answer says: its id, its file, its digest, the seed the run really used and

@@ -502,6 +502,101 @@ describe('the azure provider', () => {
     assert.equal(sha(fs.readFileSync(result.sections[0].path)), result.sections[0].digest);
   });
 
+  test('takes xml:lang from the language parameter, else the voice locale, and records it', async () => {
+    const { cache, installRoot } = world();
+    const overrideFetch = fakeFetch(() => audioResponse(Buffer.from('azure-wav')));
+    const overridden = await narrate({
+      provider: 'azure',
+      voice: 'en-US-AvaNeural',
+      language: 'es-MX',
+      sections: [SECTIONS[0]],
+      cache,
+      fetch: overrideFetch,
+      getKey: fakeGetKey({ azure: AZURE_KEY }),
+      probe: fakeProbe(2),
+      installRoot,
+    });
+    assert.match(overrideFetch.calls[0].init.body, /^<speak[^>]*xml:lang="es-MX">/);
+    assert.equal(overridden.language, 'es-MX');
+    assert.equal(overridden.sections[0].language, 'es-MX');
+
+    const derivedFetch = fakeFetch(() => audioResponse(Buffer.from('azure-wav')));
+    const derived = await narrate({
+      provider: 'azure',
+      voice: 'es-MX-DaliaNeural',
+      sections: SECTIONS,
+      cache,
+      fetch: derivedFetch,
+      getKey: fakeGetKey({ azure: AZURE_KEY }),
+      probe: fakeProbe(2),
+      installRoot,
+    });
+    assert.match(derivedFetch.calls[0].init.body, /^<speak[^>]*xml:lang="es-MX">/);
+    assert.equal(derived.language, 'es-MX');
+    for (const entry of derived.sections) assert.equal(entry.language, 'es-MX');
+  });
+
+  test('splits a long Azure section at sentence boundaries under the 3,000-character cap and joins the audio', async () => {
+    const { cache, installRoot } = world();
+    const sentence = 'This is one sentence long enough to fill the Azure free-tier request cap.';
+    const text = Array.from({ length: 60 }, () => sentence).join(' ');
+    const fetchImpl = fakeFetch((index) => audioResponse(Buffer.from(`azure-part-${index}`, 'utf8')));
+    const result = await narrate({
+      provider: 'azure',
+      voice: 'en-US-AvaNeural',
+      sections: [{ id: 'long', text }],
+      cache,
+      fetch: fetchImpl,
+      getKey: fakeGetKey({ azure: AZURE_KEY }),
+      probe: fakeProbe(5),
+      installRoot,
+    });
+
+    assert.ok(fetchImpl.calls.length >= 2, 'a long section is split into multiple requests');
+    for (const call of fetchImpl.calls) {
+      assert.ok(call.init.body.length <= 3000, `body ${call.init.body.length} stays under the cap`);
+      assert.match(call.init.body, /^<speak/);
+    }
+    const joined = Buffer.concat(fetchImpl.calls.map((_call, index) => Buffer.from(`azure-part-${index}`, 'utf8')));
+    assert.deepEqual(fs.readFileSync(result.sections[0].path), joined, 'the parts are concatenated in request order');
+  });
+
+  test('refuses a single Azure sentence longer than the 3,000-character cap', async () => {
+    const { cache, installRoot } = world();
+    const fetchImpl = fakeFetch(() => audioResponse(Buffer.from('azure-wav')));
+    const longSentence = `${'word '.repeat(700)}.`;
+    await assert.rejects(
+      () => narrate({
+        provider: 'azure',
+        voice: 'en-US-AvaNeural',
+        sections: [{ id: 'long', text: longSentence }],
+        cache,
+        fetch: fetchImpl,
+        getKey: fakeGetKey({ azure: AZURE_KEY }),
+        probe: fakeProbe(1),
+        installRoot,
+      }),
+      refusal('azure_sentence_too_long', 'One sentence of this section is longer than the 3,000 characters an Azure F0 request accepts, so nothing was narrated; split it into shorter sentences.'),
+    );
+    assert.equal(fetchImpl.calls.length, 0);
+  });
+
+  test('records the free-tier terms in the licence strings', async () => {
+    const { cache, installRoot } = world();
+    const fetchImpl = fakeFetch(() => audioResponse(Buffer.from('azure-wav')));
+    const result = await narrate({
+      provider: 'azure',
+      voice: 'en-US-AvaNeural',
+      sections: [SECTIONS[0]],
+      cache,
+      fetch: fetchImpl,
+      getKey: fakeGetKey({ azure: AZURE_KEY }),
+      probe: fakeProbe(1),
+      installRoot,
+    });
+    assert.match(result.sections[0].licence, /3,000 characters per request/);
+  });
+
   test('resolves the key once for the whole batch', async () => {
     const { cache, installRoot } = world();
     const getKey = fakeGetKey({ azure: AZURE_KEY });
@@ -829,6 +924,25 @@ describe('the elevenlabs provider', () => {
     assert.equal(result.sections[0].source, 'tts:elevenlabs');
     assert.equal(result.sections[0].voice, ELEVENLABS_VOICE);
     assert.equal(result.sections[0].duration, 6);
+    assert.match(result.sections[0].licence, /non-commercial/);
+    assert.match(result.sections[0].licence, /attribution/);
+  });
+
+  test('records an explicit narration language on the answer and every entry', async () => {
+    const { cache, installRoot } = world();
+    const result = await narrate({
+      provider: 'elevenlabs',
+      voice: ELEVENLABS_VOICE,
+      language: 'fr-FR',
+      sections: SECTIONS,
+      cache,
+      fetch: fakeFetch(() => audioResponse(Buffer.from('mp3-bytes'))),
+      getKey: fakeGetKey({ elevenlabs: ELEVENLABS_KEY }),
+      probe: fakeProbe(2),
+      installRoot,
+    });
+    assert.equal(result.language, 'fr-FR');
+    for (const entry of result.sections) assert.equal(entry.language, 'fr-FR');
   });
 
   test('maps rate onto the provider speed range 0.7..1.2', async () => {
@@ -1068,6 +1182,26 @@ describe('the shared contract', () => {
     }
     assert.equal(run.calls.length, 0);
     assert.deepEqual(filesUnder(cache.root), []);
+  });
+
+  test('refuses a language that is not a locale', async () => {
+    const { cache, installRoot } = world();
+    for (const language of ['', 'not a locale', 'e', 'en_US', 'es-MX-extra-1', 7]) {
+      await assert.rejects(
+        () => narrate({
+          provider: 'azure',
+          voice: 'en-US-AvaNeural',
+          language,
+          sections: [SECTIONS[0]],
+          cache,
+          fetch: fakeFetch(() => audioResponse(Buffer.from('wav'))),
+          getKey: fakeGetKey({ azure: AZURE_KEY }),
+          probe: fakeProbe(1),
+          installRoot,
+        }),
+        refusal('language_invalid', 'A narration language must be a locale such as `en`, `es` or `pt-BR`.'),
+      );
+    }
   });
 
   test('refuses a missing voice', async () => {
