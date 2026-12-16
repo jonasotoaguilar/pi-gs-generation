@@ -1,0 +1,74 @@
+{
+  "version": 1,
+  "revisions": [
+    {
+      "version": 1,
+      "note": "Initial minimal art bible for one icon-style image."
+    }
+  ],
+  "concept": {
+    "pitch": "A single friendly dog icon for a pet-care app.",
+    "genre": "app icon",
+    "tone": "friendly, calm",
+    "pillars": [
+      "one legible silhouette at 32 px",
+      "two flat tones plus one accent"
+    ],
+    "reference_works": [],
+    "avoid": [
+      "photorealism",
+      "gradients",
+      "drop shadows",
+      "text"
+    ]
+  },
+  "style": {
+    "render": "flat",
+    "art_direction": "minimal line icon",
+    "medium": "flat vector-look raster icon on a 24 px optical grid",
+    "composition": "one centred dog head filling two thirds of a square cell with generous margin",
+    "detail_level": "minimal: one silhouette, one folded ear and one nose mark; nothing sub-pixel",
+    "palette": [
+      {
+        "role": "ink",
+        "hex": "#1F2430"
+      },
+      {
+        "role": "mid",
+        "hex": "#C9A227"
+      },
+      {
+        "role": "accent",
+        "hex": "#E4572E"
+      }
+    ],
+    "palette_scheme": "limited 3-role palette, 70/20/10: ink outlines 70, mid fill 20, accent collar 10",
+    "shape_language": "rounded, compact, one clear silhouette",
+    "line_weight": "2 px monoline stroke at 24 px, round caps",
+    "shading": "flat fill only, no gradient, no shadow",
+    "lighting_direction": "flat front-on, no directional light",
+    "texture": "smooth flat fill, no grain",
+    "mood": "friendly, calm"
+  },
+  "subjects": [
+    {
+      "id": "dog-icon",
+      "kind": "icon-family",
+      "brief": "a friendly dog head icon: rounded head, one folded ear, one collar accent",
+      "shape": "centred silhouette filling two thirds of the square",
+      "required_views": [
+        "primary"
+      ],
+      "identity_recap": "the dog icon: a rounded dog head with one folded ear and a single collar accent"
+    }
+  ],
+  "technical": {
+    "canvas": "512x512",
+    "format": "png",
+    "background": "native_alpha"
+  },
+  "locks": {
+    "style_lock": "minimal flat vector-look raster icon on a 24 px optical grid, 2 px monoline ink stroke with round caps, flat two-tone fill plus one collar accent, flat front-on light, the three-colour palette only, no gradient, no shadow, no text",
+    "exclude": "photorealism, 3D render, gradients, drop shadows, texture grain, watermark, text, extra limbs, background scene"
+  }
+}

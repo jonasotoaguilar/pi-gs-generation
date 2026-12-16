@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://odd-worktree.dev/skills/image-generation/art-bible.schema.json",
   "title": "Project art bible",
-  "description": "One design file per project (art/art-bible.json). Every asset prompt is generated from it, and every manifest entry records the version and the hash it was made under. The two game sections `characters` and `environments` are optional, together with the game-only `architecture` and `animation` blocks; a document must carry at least one asset-bearing list — `characters`, `environments` or `subjects` — and `art_bible.py validate` refuses one that carries none.",
+  "description": "One design file per project or single image (art/art-bible.json). Every asset prompt is generated from it, and every manifest entry records the version and the hash it was made under. Style and art direction are required and cannot be skipped: art_direction, medium, composition, detail_level, palette + palette_scheme, lighting, shading, shape and line. `render` is a raster family (`pixel`, `hd`, `painted`, or `flat` for a raster flat-vector look; vector geometry belongs in source). The game sections `characters`, `environments`, `architecture` and `animation` are optional; a document must carry at least one asset-bearing list — `characters`, `environments` or `subjects` — and `art_bible.py validate` refuses one that carries none. `technical.key_colour` is required only for `chroma_key`; `technical.naming` and `technical.pivots` are required only for a game project.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -50,20 +50,43 @@
       "additionalProperties": false,
       "required": [
         "render",
+        "art_direction",
+        "medium",
+        "composition",
+        "detail_level",
         "palette",
+        "palette_scheme",
         "shape_language",
         "line_weight",
         "shading",
-        "lighting_direction",
-        "materials",
-        "projection",
-        "camera",
-        "pixel_grid",
-        "target_resolution",
-        "scale_unit"
+        "lighting_direction"
       ],
       "properties": {
-        "render": { "type": "string", "enum": ["pixel", "hd", "painted", "vector"] },
+        "render": {
+          "type": "string",
+          "enum": ["pixel", "hd", "painted", "flat"],
+          "description": "Raster render family: `flat` is a raster flat-vector look, never vector geometry."
+        },
+        "art_direction": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Named style or direction from references/styles-and-direction.md (for example `minimal line icon`, `pixel art`, `cinematic photo`)."
+        },
+        "medium": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The visual medium in words the prompt can use; the package outputs rasters only."
+        },
+        "composition": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Framing, focal placement, safe zones and how the subject fills the canvas."
+        },
+        "detail_level": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How much detail the asset carries at its shipping size (`minimal`, `simple`, `moderate`, `detailed`, ...)."
+        },
         "palette": {
           "type": "array",
           "minItems": 1,
@@ -77,10 +100,17 @@
             }
           }
         },
+        "palette_scheme": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Palette harmony and distribution (for example complementary, analogous, triadic, limited role ramp, 70/20/10 dominance)."
+        },
         "shape_language": { "type": "string", "minLength": 1 },
         "line_weight": { "type": "string", "minLength": 1 },
         "shading": { "type": "string", "minLength": 1 },
         "lighting_direction": { "type": "string", "minLength": 1 },
+        "texture": { "type": "string", "minLength": 1 },
+        "mood": { "type": "string", "minLength": 1 },
         "materials": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "projection": { "type": "string", "minLength": 1 },
         "camera": { "type": "string", "minLength": 1 },
@@ -222,7 +252,14 @@
     "technical": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["canvas", "format", "background", "key_colour", "naming", "pivots"],
+      "required": ["canvas", "format", "background"],
+      "if": {
+        "required": ["background"],
+        "properties": { "background": { "const": "chroma_key" } }
+      },
+      "then": {
+        "required": ["key_colour"]
+      },
       "properties": {
         "canvas": { "type": "string", "pattern": "^[0-9]+x[0-9]+$" },
         "format": { "type": "string", "enum": ["png"] },
@@ -250,5 +287,20 @@
         "exclude": { "type": "string", "minLength": 1 }
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          { "required": ["characters"] },
+          { "required": ["environments"] }
+        ]
+      },
+      "then": {
+        "properties": {
+          "technical": { "required": ["naming", "pivots"] }
+        }
+      }
+    }
+  ]
 }

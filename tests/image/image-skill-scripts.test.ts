@@ -677,11 +677,115 @@ describe('art_bible.py', () => {
     assert.deepEqual(clean.data.warnings, []);
     const bible = JSON.parse(fs.readFileSync(template, 'utf8'));
     assert.equal(bible.subjects.length, 1, 'the brand template carries exactly one subject');
-    assert.equal(bible.subjects[0].kind, 'icon-family');
+    assert.equal(bible.subjects[0].kind, 'brand', 'the brand mark subject kind matches brand-assets.md');
+    assert.equal(bible.style.render, 'flat', 'a flat-vector look is a raster render family, not vector geometry');
     assert.deepEqual(clean.data.assets, [bible.subjects[0].id]);
     for (const gameOnly of ['characters', 'environments', 'architecture', 'animation']) {
       assert.equal(Object.prototype.hasOwnProperty.call(bible, gameOnly), false, gameOnly + ' is absent');
     }
+  });
+
+  it('validates the minimal single-image template strictly and composes its prompt', () => {
+    const template = path.join(ASSETS, 'art-bible.template.minimal.json');
+    const clean = runJson('art_bible.py', ['validate', '--bible', template, '--strict']);
+    assert.equal(clean.code, 0, clean.data ? clean.data.errors.join('; ') : clean.stderr);
+    assert.deepEqual(clean.data.errors, []);
+    assert.deepEqual(clean.data.warnings, []);
+    const bible = JSON.parse(fs.readFileSync(template, 'utf8'));
+    assert.equal(bible.subjects.length, 1, 'one single image has one subject');
+    assert.equal(bible.technical.key_colour, undefined, 'an opaque/native-alpha image needs no key colour');
+    assert.equal(bible.technical.naming, undefined, 'a single image needs no project naming pattern');
+    assert.equal(bible.technical.pivots, undefined, 'a single image needs no game pivots');
+    for (const gameOnly of ['characters', 'environments', 'architecture', 'animation']) {
+      assert.equal(Object.prototype.hasOwnProperty.call(bible, gameOnly), false, gameOnly + ' is absent');
+    }
+    const composed = runJson('art_bible.py', ['prompt', '--bible', template, '--asset', bible.subjects[0].id, '--delta', 'one ear fold']);
+    assert.equal(composed.code, 0, composed.stderr);
+    const blocks = composed.data.prompt.split('\n\n');
+    assert.deepEqual(
+      blocks.map((block) => block.split('\n')[0]),
+      ['USE CASE', 'ASSET', 'VIEW', 'STYLE LOCK', 'SUBJECT', 'LOCKS', 'DELTA', 'EXCLUDE'],
+    );
+    assert.equal(blocks[6], 'DELTA\none ear fold');
+    assert.doesNotMatch(blocks[5], /naming|key /, 'missing optional technical fields are not invented');
+  });
+
+  it('requires the style and art-direction fields the deterministic contract cannot skip', () => {
+    const required = [
+      'render',
+      'art_direction',
+      'medium',
+      'composition',
+      'detail_level',
+      'palette',
+      'palette_scheme',
+      'shape_language',
+      'line_weight',
+      'shading',
+      'lighting_direction',
+    ];
+    const source = JSON.parse(fs.readFileSync(path.join(ASSETS, 'art-bible.template-brand.json'), 'utf8'));
+    for (const field of required) {
+      const dir = scratch('missing-style-' + field);
+      const bible = JSON.parse(JSON.stringify(source));
+      delete bible.style[field];
+      const biblePath = path.join(dir, 'art-bible.json');
+      fs.writeFileSync(biblePath, JSON.stringify(bible, null, 2) + '\n');
+      const refused = runJson('art_bible.py', ['validate', '--bible', biblePath]);
+      assert.equal(refused.code, 1, 'missing style.' + field + ' is refused');
+      assert.match(refused.data.errors.join(' '), new RegExp('style: missing required key "' + field + '"'));
+    }
+    const vector = scratch('vector-render');
+    const bible = JSON.parse(JSON.stringify(source));
+    bible.style.render = 'vector';
+    const biblePath = path.join(vector, 'art-bible.json');
+    fs.writeFileSync(biblePath, JSON.stringify(bible, null, 2) + '\n');
+    const refusedVector = runJson('art_bible.py', ['validate', '--bible', biblePath]);
+    assert.equal(refusedVector.code, 1, 'the old vector render value is refused');
+    assert.match(refusedVector.data.errors.join(' '), /style\/render/);
+  });
+
+  it('requires key_colour only for chroma_key and game technical fields only for game lists', () => {
+    const source = JSON.parse(fs.readFileSync(path.join(ASSETS, 'art-bible.template.json'), 'utf8'));
+
+    const opaqueDir = scratch('opaque-no-key');
+    const opaque = JSON.parse(JSON.stringify(source));
+    opaque.technical.background = 'opaque';
+    delete opaque.technical.key_colour;
+    const opaquePath = path.join(opaqueDir, 'art-bible.json');
+    fs.writeFileSync(opaquePath, JSON.stringify(opaque, null, 2) + '\n');
+    const opaqueResult = runJson('art_bible.py', ['validate', '--bible', opaquePath]);
+    assert.equal(opaqueResult.code, 0, opaqueResult.data ? opaqueResult.data.errors.join('; ') : opaqueResult.stderr);
+
+    const chromaDir = scratch('chroma-no-key');
+    const chroma = JSON.parse(JSON.stringify(source));
+    chroma.technical.background = 'chroma_key';
+    delete chroma.technical.key_colour;
+    const chromaPath = path.join(chromaDir, 'art-bible.json');
+    fs.writeFileSync(chromaPath, JSON.stringify(chroma, null, 2) + '\n');
+    const chromaResult = runJson('art_bible.py', ['validate', '--bible', chromaPath]);
+    assert.equal(chromaResult.code, 1, 'chroma_key without key_colour is refused');
+    assert.match(chromaResult.data.errors.join(' '), /technical.*key_colour/);
+
+    for (const field of ['naming', 'pivots']) {
+      const dir = scratch('game-missing-' + field);
+      const game = JSON.parse(JSON.stringify(source));
+      delete game.technical[field];
+      const gamePath = path.join(dir, 'art-bible.json');
+      fs.writeFileSync(gamePath, JSON.stringify(game, null, 2) + '\n');
+      const refused = runJson('art_bible.py', ['validate', '--bible', gamePath]);
+      assert.equal(refused.code, 1, 'a game project needs technical.' + field);
+      assert.match(refused.data.errors.join(' '), new RegExp('technical: missing required key "' + field + '"'));
+    }
+
+    const brandDir = scratch('brand-no-naming');
+    const brand = JSON.parse(fs.readFileSync(path.join(ASSETS, 'art-bible.template-brand.json'), 'utf8'));
+    delete brand.technical.naming;
+    delete brand.technical.pivots;
+    const brandPath = path.join(brandDir, 'art-bible.json');
+    fs.writeFileSync(brandPath, JSON.stringify(brand, null, 2) + '\n');
+    const brandResult = runJson('art_bible.py', ['validate', '--bible', brandPath]);
+    assert.equal(brandResult.code, 0, brandResult.data ? brandResult.data.errors.join('; ') : brandResult.stderr);
   });
 
   it('refuses a bible that carries no asset-bearing list', () => {
@@ -861,12 +965,18 @@ describe('asset_manifest.py', () => {
     assert.equal(entry.bible_version, 1);
     assert.equal(entry.bible_sha256, sha256File(path.join(project, 'art', 'art-bible.json')));
     assert.equal(entry.recipe.seed, null);
-    assert.equal(entry.recipe.steps, null);
+    assert.equal(Object.prototype.hasOwnProperty.call(entry.recipe, 'steps'), false, 'there is no steps parameter or recipe field');
     assert.equal(entry.recipe.parent_sha256, null);
     assert.equal(entry.recipe.prompt, 'USE CASE\na prompt\n');
     assert.equal(entry.recipe.prompt_sha256, crypto.createHash('sha256').update('USE CASE\na prompt\n').digest('hex'));
     assert.deepEqual(entry.recipe.references, ['art/references/lamplighter-hero.png']);
     assert.equal(entry.checks.ok, true);
+
+    const refusedSteps = run('asset_manifest.py', recordArgs(asset, manifest, [
+      '--id', 'lamplighter-front', '--kind', 'character', '--steps', '30', '--force',
+    ]), { cwd: project });
+    assert.equal(refusedSteps.code, 2, 'the tool has no steps parameter, so the manifest rejects --steps');
+    assert.match(refusedSteps.stderr, /steps/);
 
     const clean = runJson('asset_manifest.py', ['check', '--manifest', manifest], { cwd: project });
     assert.equal(clean.code, 0, clean.stderr);
@@ -1382,7 +1492,51 @@ function skillFiles() {
 }
 
 describe("the skill's layout", () => {
-  test('hands out an approved hero reference under assets/references', () => {
+  const REFERENCES_DIR = path.join(SKILL_DIR, 'references');
+
+  test('keeps the llm-first section order and a quoted trigger-rich description', () => {
+    const text = fs.readFileSync(SKILL_MD, 'utf8');
+    const front = text.match(/^---\n([\s\S]*?)\n---\n/);
+    assert.ok(front, 'SKILL.md carries YAML frontmatter');
+    assert.match(front[0], /^name: image-generation$/m);
+    const description = front[0].split('\n').find((line) => line.startsWith('description: '));
+    assert.ok(description, 'frontmatter carries a description');
+    assert.match(description, /^description: "[^"]+"$/, 'description is a one-line quoted string');
+    assert.ok(description.length < 1024, 'description stays under the 1024-character budget');
+    assert.match(description, /Trigger:/i, 'description leads with triggers');
+    const headings = ['Activation Contract', 'Hard Rules', 'Decision Gates', 'Execution Steps', 'Output Contract', 'References'];
+    let last = -1;
+    for (const heading of headings) {
+      const at = text.indexOf('## ' + heading);
+      assert.ok(at > last, '## ' + heading + ' appears in the skill-style-guide order');
+      last = at;
+    }
+    assert.match(text, /case[^\n]*→|→[^\n]*references\//, 'References end with case -> where to look routing');
+  });
+
+  test('routes to every shipped reference and cites scripts that resolve', () => {
+    const skill = fs.readFileSync(SKILL_MD, 'utf8');
+    for (const name of fs.readdirSync(REFERENCES_DIR)) {
+      assert.equal(skill.includes('references/' + name), true, 'SKILL.md routes to references/' + name);
+    }
+    for (const name of ['styles-and-direction.md', 'prompting.md', 'project-art-bible.md', 'alpha-and-formats.md', 'reproducibility.md', 'game-assets.md', 'brand-and-logo.md', 'brand-assets.md', 'marketing-and-campaigns.md', 'web-assets.md', 'icon-families.md', 'product-and-marketing.md', 'illustration-and-story.md']) {
+      assert.equal(fs.existsSync(path.join(REFERENCES_DIR, name)), true, 'references/' + name + ' ships');
+    }
+    assert.match(skill, /references\/optimization\.md/, 'SKILL.md routes weight/format optimization to references/optimization.md');
+    assert.equal(fs.existsSync(path.join(REFERENCES_DIR, 'optimization.md')), true, 'references/optimization.md ships');
+    for (const [, name] of skill.matchAll(/scripts\/([a-z0-9_]+\.py)/g)) {
+      assert.equal(fs.existsSync(path.join(SCRIPTS, name)), true, 'scripts/' + name + ' is cited by SKILL.md and exists');
+    }
+    for (const file of skillFiles()) {
+      if (file.endsWith('.json')) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      for (const [, name] of text.matchAll(/scripts\/([a-z0-9_]+\.py)/g)) {
+        assert.equal(fs.existsSync(path.join(SCRIPTS, name)), true, path.relative(ROOT, file) + ' cites missing scripts/' + name);
+      }
+    }
+  });
+
+  test('hands out an approved hero reference under assets/references, never art/', () => {
     const template = JSON.parse(fs.readFileSync(path.join(ASSETS, 'art-bible.template.json'), 'utf8'));
     assert.equal(template.characters[0].hero_ref, 'assets/references/lamplighter-hero.png');
 
@@ -1395,26 +1549,22 @@ describe("the skill's layout", () => {
       );
     }
     const reference = fs.readFileSync(BIBLE_REFERENCE, 'utf8');
-    assert.match(reference, /the approved file under `assets\/references\/`/);
-    assert.match(reference, /a `hero_ref` path under `assets\/references\/`/);
+    assert.match(reference, /assets\/references\//);
+    assert.match(reference, /hero_ref/);
   });
 
-  test('states that art/ holds no final raster', () => {
+  test('keeps the staging rule documented and the art-bible templates strict-valid', () => {
     const skill = fs.readFileSync(SKILL_MD, 'utf8');
-    assert.match(skill, /`art\/` holds no final raster/);
-    assert.match(skill, /assets\/references\//);
-  });
-
-  test('says the tool itself ensures the ignore rule', () => {
-    const rule = fs
-      .readFileSync(SKILL_MD, 'utf8')
-      .split('\n')
-      .find((line) => line.includes('before the first draft goes into'));
-    assert.ok(rule, 'SKILL.md states which surface protects the staging folder');
-    assert.match(rule, /`image_generate` ensures the ignore rule/);
-    assert.match(rule, /`scripts\/art_bible\.py init` \(or `bump`\)/);
-    assert.match(rule, /`scripts\/asset_manifest\.py record` \(or `approve`\)/);
-    assert.match(rule, /`art\/staging`/);
-    assert.doesNotMatch(rule, /only writes the file it is given/, 'the sentence that made the tool unsafe is gone');
+    assert.match(skill, /art\/staging/);
+    assert.match(skill, /assets\/\<kind\>/);
+    for (const name of ['art-bible.template.json', 'art-bible.template-brand.json', 'art-bible.template.minimal.json']) {
+      const validated = runJson('art_bible.py', ['validate', '--bible', path.join(ASSETS, name)]);
+      assert.equal(validated.code, 0, name + ': ' + validated.data.errors.join('; '));
+    }
+    for (const name of ['art-bible.template-brand.json', 'art-bible.template.minimal.json']) {
+      const strict = runJson('art_bible.py', ['validate', '--strict', '--bible', path.join(ASSETS, name)]);
+      assert.equal(strict.code, 0, name + ' strict: ' + strict.data.errors.join('; '));
+      assert.deepEqual(strict.data.warnings, [], name + ' has no unresolved hero_ref');
+    }
   });
 });

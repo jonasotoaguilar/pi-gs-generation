@@ -10,24 +10,62 @@
     "pitch": "A small pixel-art platformer about a lamplighter who climbs a dark tower one lamp at a time.",
     "genre": "2D platformer",
     "tone": "quiet, hopeful, a little eerie",
-    "pillars": ["climb the light", "readable silhouettes", "two flat tones and one highlight"],
-    "reference_works": ["Celeste (palette discipline)", "Hollow Knight (mood only)"],
-    "avoid": ["photorealistic textures", "lens flare", "3D rendering", "depth of field"]
+    "pillars": [
+      "climb the light",
+      "readable silhouettes",
+      "two flat tones and one highlight"
+    ],
+    "reference_works": [
+      "Celeste (palette discipline)",
+      "Hollow Knight (mood only)"
+    ],
+    "avoid": [
+      "photorealistic textures",
+      "lens flare",
+      "3D rendering",
+      "depth of field"
+    ]
   },
   "style": {
     "render": "pixel",
+    "art_direction": "pixel art (16-bit)",
+    "medium": "pixel art on a 1 px grid, authored as a 64x64 logical canvas",
+    "composition": "side-on platforming view, one clear silhouette per subject, generous margin around the cell",
+    "detail_level": "minimal: silhouette first, three signature details, no sub-pixel detail",
     "palette": [
-      { "role": "ink", "hex": "#12121C" },
-      { "role": "shadow", "hex": "#2A2A44" },
-      { "role": "mid", "hex": "#4A5A86" },
-      { "role": "light", "hex": "#9FB4E0" },
-      { "role": "accent", "hex": "#F2C14E" }
+      {
+        "role": "ink",
+        "hex": "#12121C"
+      },
+      {
+        "role": "shadow",
+        "hex": "#2A2A44"
+      },
+      {
+        "role": "mid",
+        "hex": "#4A5A86"
+      },
+      {
+        "role": "light",
+        "hex": "#9FB4E0"
+      },
+      {
+        "role": "accent",
+        "hex": "#F2C14E"
+      }
     ],
+    "palette_scheme": "limited 5-role cool ramp with a warm 10% accent; 70/20/10: shadow and mid dominate, light accents, accent focal",
     "shape_language": "blocky, chunky, one clear silhouette per subject",
     "line_weight": "1 px outer contour, no inner contour",
     "shading": "two flat tones plus one highlight, no gradients",
     "lighting_direction": "top-left",
-    "materials": ["wet stone", "rusted iron", "torn cloth"],
+    "texture": "dithered wet stone and rust, no smooth gradients",
+    "mood": "quiet, hopeful, a little eerie",
+    "materials": [
+      "wet stone",
+      "rusted iron",
+      "torn cloth"
+    ],
     "projection": "side-on",
     "camera": "orthographic",
     "pixel_grid": "1 logical pixel on a 1 px grid, no sub-pixel detail",
@@ -39,10 +77,22 @@
       "id": "lamplighter",
       "role": "player character",
       "silhouette": "short flared cloak, one arm holding a lantern away from the body, round cap",
-      "palette": ["#12121C", "#4A5A86", "#9FB4E0", "#F2C14E"],
-      "signature_details": ["brass hook lantern", "cracked round cap", "soot on the left cheek"],
+      "palette": [
+        "#12121C",
+        "#4A5A86",
+        "#9FB4E0",
+        "#F2C14E"
+      ],
+      "signature_details": [
+        "brass hook lantern",
+        "cracked round cap",
+        "soot on the left cheek"
+      ],
       "proportions": "two heads tall, wide hands, no visible face",
-      "required_views": ["front", "side"],
+      "required_views": [
+        "front",
+        "side"
+      ],
       "hero_ref": "assets/references/lamplighter-hero.png",
       "identity_recap": "the lamplighter: a two-heads-tall figure in a torn blue cloak, holding a brass hook lantern in the right hand"
     }
@@ -51,15 +101,32 @@
     {
       "id": "tower-hall",
       "mood": "cold and quiet with one warm lamp in reach",
-      "palette": ["#12121C", "#2A2A44", "#9FB4E0", "#F2C14E"],
+      "palette": [
+        "#12121C",
+        "#2A2A44",
+        "#9FB4E0",
+        "#F2C14E"
+      ],
       "lighting": "one warm source low-left, cold ambient fill from above",
       "tile_size": 16,
-      "layers": ["floor", "wall", "props", "light"]
+      "layers": [
+        "floor",
+        "wall",
+        "props",
+        "light"
+      ]
     }
   ],
   "architecture": {
-    "styles": ["romanesque stone", "iron fittings"],
-    "materials": ["wet stone", "rusted iron", "dark timber"],
+    "styles": [
+      "romanesque stone",
+      "iron fittings"
+    ],
+    "materials": [
+      "wet stone",
+      "rusted iron",
+      "dark timber"
+    ],
     "modular_kit": "16x16 floor, wall and stair tiles with one 8x8 prop grid",
     "scale_unit": "16 px is one person-height tile"
   },
@@ -67,9 +134,21 @@
     "fps": 10,
     "directions": 4,
     "actions": [
-      { "id": "idle", "frames": 4, "loop_policy": "cycle" },
-      { "id": "walk", "frames": 6, "loop_policy": "cycle" },
-      { "id": "climb", "frames": 4, "loop_policy": "cycle" }
+      {
+        "id": "idle",
+        "frames": 4,
+        "loop_policy": "cycle"
+      },
+      {
+        "id": "walk",
+        "frames": 6,
+        "loop_policy": "cycle"
+      },
+      {
+        "id": "climb",
+        "frames": 4,
+        "loop_policy": "cycle"
+      }
     ],
     "loop_policy": "cycle",
     "anchor": "bottom-center",
@@ -87,7 +166,7 @@
     }
   },
   "locks": {
-    "style_lock": "pixel art on a 1 px grid, flat two-tone shading plus one highlight, top-left light, the five-colour project palette only, no anti-aliasing, no gradients, no text",
+    "style_lock": "pixel art on a 1 px grid, 16-bit art direction, flat two-tone shading plus one highlight, top-left light, the five-colour project palette only, no anti-aliasing, no gradients, no text",
     "exclude": "photorealism, 3D render, smooth gradients, lens flare, drop shadows, blurry edges, watermark, text, extra limbs, scenery behind the subject"
   }
 }

@@ -11,7 +11,8 @@ changed. `approve` is the deliberate step that moves a draft to approved, and it
 that is missing or changed.
 
 `--kind` accepts the game kinds and the bible's own `subjects[].kind` values, so a brand, product,
-icon family, web surface or scene asset records exactly like a character does.
+icon family, web surface or scene asset records exactly like a character does. The recipe has no
+`steps` field because `image_generate` has no steps parameter; the local model catalog decides it.
 """
 
 import argparse
@@ -144,7 +145,6 @@ def record(args):
             "seed": args.seed,
             "tier": tier,
             "size": args.size or "%dx%d" % (facts["width"], facts["height"]),
-            "steps": args.steps,
             "prompt": prompt,
             "prompt_sha256": _common.sha256_bytes(prompt.encode("utf-8")),
             "references": list(args.reference or []),
@@ -278,7 +278,6 @@ def main(argv):
     recording.add_argument("--seed", type=int, help="the seed, when the route has one")
     recording.add_argument("--tier", choices=sorted(TIERS.values()), help="the determinism tier (default: from --route)")
     recording.add_argument("--size", help="the requested size, for example 64x64")
-    recording.add_argument("--steps", type=int, help="the sampling steps, when the route has them")
     recording.add_argument("--prompt-file", help="the file holding the exact prompt")
     recording.add_argument("--reference", action="append", help="a reference image path (repeatable)")
     recording.add_argument("--parent", help="the file this asset was edited from")
