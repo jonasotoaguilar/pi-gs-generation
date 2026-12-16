@@ -443,7 +443,8 @@ function storeFailure(error, fallback) {
 }
 
 // The download, with progress and ONE cancel path: Escape, consumed while the download runs and
-// released on every way out. A cancel leaves the store's own `.partial` file and installs nothing.
+// released on every way out. A cancel aborts the transport, which removes the `.partial` it was
+// writing, so nothing is left behind and nothing is installed.
 // What one store progress report means to the download panel: the phase word its title carries,
 // the component label the person pressed enter on, the file when the store names one, and the bytes
 // of the whole set when the install fetches several components.

@@ -47,6 +47,10 @@
 //    `piper.exe` is what runs. `piper/espeak-ng-data/` lands beside it in both cases.
 // 7. A voice is installed as its complete pair: both files are downloaded and BOTH are verified
 //    before EITHER is promoted, so a partial failure keeps nothing.
+// 8. An explicit cancel removes every partial this install wrote — both files of a voice pair when
+//    the second is cancelled — and removes the empty directories it created, so the next install
+//    starts from zero. Any other transport failure keeps the partial as the resume point; a file
+//    that fails verification is removed by the store.
 //
 // Every child is a fixed argv with a bounded timeout, never a shell string. The HTTP layer
 // (`fetchImpl`) and the tar runner (`run`) are injected, so no suite reaches the network or unpacks
@@ -359,6 +363,28 @@ function discard(target, options) {
     fs.rmSync(target, options);
   } catch {
     /* what the OS already removed needs no second removal */
+  }
+}
+
+function cancelled(error) {
+  return error !== null && typeof error === 'object' && error.code === 'cancelled';
+}
+
+// An empty component directory created by a cancelled install is not kept; a directory that holds
+// anything else is never touched.
+function removeEmptyInstallDirs(dir, base) {
+  try {
+    fs.rmdirSync(dir);
+  } catch {
+    /* not empty or already gone */
+  }
+  const parent = path.dirname(dir);
+  if (parent !== base && parent !== dir) {
+    try {
+      fs.rmdirSync(parent);
+    } catch {
+      /* not empty or already gone */
+    }
   }
 }
 
@@ -788,6 +814,12 @@ async function installBinary(options: InstallSeam = {}) {
     };
     result.confirmation = confirmationLine(result);
     return result;
+  } catch (error) {
+    if (cancelled(error)) {
+      discard(partial, { force: true });
+      removeEmptyInstallDirs(layout.dir, layout.base);
+    }
+    throw error;
   } finally {
     discard(archivePath, { force: true });
     discard(layout.extract, { recursive: true, force: true });
@@ -836,60 +868,68 @@ async function installVoice(options: InstallSeam = {}) {
     totalBytes,
   });
 
-  const downloads = [];
+  const downloads: Array<{ partial: string; target: string; sizeBytes: any; sha256: any }> = [];
   let completedBytes = 0;
-  for (let index = 0; index < pair.length; index += 1) {
-    const file = pair[index];
-    const target = layout.file(file.name);
-    const partial = store.partialPath(target);
-    await transport({
-      name: file.name,
-      source: file.source,
-      target: partial,
-      signal: settings.signal,
-      onProgress: (progress) => {
-        const received = isPlainObject(progress) && Number.isFinite(progress.receivedBytes) ? progress.receivedBytes : 0;
-        report({ ...(isPlainObject(progress) ? progress : {}), receivedBytes: completedBytes + received });
-      },
+  try {
+    for (let index = 0; index < pair.length; index += 1) {
+      const file = pair[index];
+      const target = layout.file(file.name);
+      const partial = store.partialPath(target);
+      downloads.push({ partial, target, sizeBytes: file.sizeBytes, sha256: digests[index] });
+      await transport({
+        name: file.name,
+        source: file.source,
+        target: partial,
+        signal: settings.signal,
+        onProgress: (progress) => {
+          const received = isPlainObject(progress) && Number.isFinite(progress.receivedBytes) ? progress.receivedBytes : 0;
+          report({ ...(isPlainObject(progress) ? progress : {}), receivedBytes: completedBytes + received });
+        },
+      });
+      completedBytes += file.sizeBytes;
+    }
+
+    // Both files are verified before either is promoted.
+    const accepted = await store.acceptFiles({ root, files: downloads });
+    report({ phase: PHASE_FINISHING, receivedBytes: totalBytes });
+    const recorded = accepted.map((file, index) => {
+      const entry: InstalledVoiceFile = {
+        name: pair[index].name,
+        kind: pair[index].kind,
+        bytes: file.bytes,
+        sha256: file.sha256,
+        digestSource: pair[index].digestSource,
+      };
+      if (pair[index].digestSource === 'measured') entry.measuredOn = pair[index].measuredOn;
+      return entry;
     });
-    completedBytes += file.sizeBytes;
-    downloads.push({ partial, target, sizeBytes: file.sizeBytes, sha256: digests[index] });
-  }
+    store.writeRecord(root, layout.record, {
+      id: voice.id,
+      label: voice.label,
+      language: voice.language,
+      licence: voice.licence,
+      files: recorded,
+    });
 
-  // Both files are verified before either is promoted.
-  const accepted = await store.acceptFiles({ root, files: downloads });
-  report({ phase: PHASE_FINISHING, receivedBytes: totalBytes });
-  const recorded = accepted.map((file, index) => {
-    const entry: InstalledVoiceFile = {
-      name: pair[index].name,
-      kind: pair[index].kind,
-      bytes: file.bytes,
-      sha256: file.sha256,
-      digestSource: pair[index].digestSource,
+    const result: InstalledVoice = {
+      kind: 'voice',
+      id: voice.id,
+      label: voice.label,
+      language: voice.language,
+      licence: voice.licence,
+      path: layout.dir,
+      bytes: accepted.reduce((total, file) => total + file.bytes, 0),
+      files: recorded.map((file, index) => ({ ...file, path: accepted[index].path })),
     };
-    if (pair[index].digestSource === 'measured') entry.measuredOn = pair[index].measuredOn;
-    return entry;
-  });
-  store.writeRecord(root, layout.record, {
-    id: voice.id,
-    label: voice.label,
-    language: voice.language,
-    licence: voice.licence,
-    files: recorded,
-  });
-
-  const result: InstalledVoice = {
-    kind: 'voice',
-    id: voice.id,
-    label: voice.label,
-    language: voice.language,
-    licence: voice.licence,
-    path: layout.dir,
-    bytes: accepted.reduce((total, file) => total + file.bytes, 0),
-    files: recorded.map((file, index) => ({ ...file, path: accepted[index].path })),
-  };
-  result.confirmation = confirmationLine(result);
-  return result;
+    result.confirmation = confirmationLine(result);
+    return result;
+  } catch (error) {
+    if (cancelled(error)) {
+      for (const download of downloads) discard(download.partial, { force: true });
+      removeEmptyInstallDirs(layout.dir, layout.base);
+    }
+    throw error;
+  }
 }
 
 // The readiness probe: is the local voice usable on this host right now? It reads the files on

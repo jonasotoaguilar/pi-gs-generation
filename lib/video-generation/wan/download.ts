@@ -23,9 +23,9 @@
 //     counted across the files of THIS install, with what is already on disk excluded from both
 //     sides, so the bar a panel draws goes 0..100 once.
 //  5. A cancel stops the stream, removes the part file, keeps the components already verified, and
-//     rethrows the transport's own cancelled refusal. There is NO byte-range resume in this slice:
-//     the cancelled component starts again from zero on the next call, and only verified components
-//     are skipped.
+//     rethrows the transport's own cancelled refusal. Any other transport failure also discards the
+//     part file: there is NO byte-range resume in this slice, so the unfinished component starts
+//     again from zero on the next call, and only verified components are skipped.
 //
 // Nothing here sends a credential: no header of any kind is added, no URL is logged, and no refusal
 // formats a URL — a Hub `Location` carries a signed query that is a bearer for one object.

@@ -10,8 +10,8 @@
 // - Progress is TOTAL for the entry — `{ phase, component, receivedBytes, totalBytes, percent }`
 //   counted across the files of THIS install — so a bar goes 0..100 once.
 // - A cancel stops the stream, removes the `.part` file, keeps the components already verified and
-//   throws the transport's own cancelled refusal; a second call resumes by skipping what is
-//   verified (no byte-range resume).
+//   throws the transport's own cancelled refusal; any other failure also discards the `.part` file,
+//   so a second call resumes by skipping what is verified only (no byte-range resume).
 // - No credential, cookie or auth header is ever sent, and no error ever echoes a URL query string.
 //
 // Every byte here comes from memory: the HTTP layer is injected, the files are tiny, and no test
@@ -379,6 +379,8 @@ describe('cancelling an install', () => {
         if (event.component === ROWS[1].file) controller.abort();
       },
     }), (error) => error.code === 'cancelled');
+    assert.equal(installedFiles(root).some((name) => name.endsWith(PART_SUFFIX)), false,
+      'no part file survives the cancel');
     const second = memoryFetch(planOfAll());
     const { events, onProgress } = collected();
     const result = await installEntry(ENTRY, { root, fetchImpl: second.fetchImpl, freeBytes: freeEnough, onProgress });
@@ -386,8 +388,53 @@ describe('cancelling an install', () => {
     assert.deepEqual(result.skipped, [ROWS[0].file]);
     assert.deepEqual(second.calls.map((call) => call.url), [ROWS[1].url, ROWS[2].url],
       'nothing already verified is fetched a second time');
+    for (const call of second.calls) {
+      assert.equal(call.init.headers.range, undefined, 'the cancelled component starts from byte 0');
+    }
     assert.equal(events[events.length - 1].percent, 100);
     assert.equal(status(ENTRY, root).state, 'installed');
+  });
+
+  test('removes the part file when the source fails without a cancel', async () => {
+    const root = scratchDir();
+    const first = CONTENT[0].subarray(0, 8);
+    const fetchImpl = async (url) => {
+      if (url !== ROWS[0].url) return memoryFetch(planOfAll()).fetchImpl(url, {});
+      return {
+        status: 200,
+        redirected: false,
+        headers: headersOf(CONTENT[0].length),
+        body: {
+          [Symbol.asyncIterator]() {
+            let index = 0;
+            return {
+              async next() {
+                if (index === 0) {
+                  index = 1;
+                  return { done: false, value: first };
+                }
+                throw new Error('connection reset');
+              },
+              async return() {
+                return { done: true, value: undefined };
+              },
+            };
+          },
+        },
+      };
+    };
+    await assert.rejects(
+      () => installEntry(ENTRY, { root, fetchImpl, freeBytes: freeEnough }),
+      (error) => error.code === 'request_failed' && error.message === 'The Wan download could not reach its source.',
+    );
+    assert.deepEqual(installedFiles(root), [], 'the failed component leaves no part file behind');
+
+    const second = memoryFetch(planOfAll());
+    const result = await installEntry(ENTRY, { root, fetchImpl: second.fetchImpl, freeBytes: freeEnough });
+    assert.deepEqual(result.downloaded, ROWS.map((row) => row.file));
+    for (const call of second.calls) {
+      assert.equal(call.init.headers.range, undefined, 'Wan never byte-range resumes; every file starts at 0');
+    }
   });
 
   test('cleans the part file of a previous attempt before downloading again', async () => {

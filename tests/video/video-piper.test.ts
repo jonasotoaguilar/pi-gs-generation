@@ -12,7 +12,8 @@
 //   drops. `darwin-x64` and `darwin-arm64` are known keys with NO row — the publisher's macOS
 //   archives ship no library to load — and refuse in their own sentence.
 // - `download.ts` makes ONE `https:` attempt against the host the row's own source names, resumes
-//   by appending to the caller's `.partial`, is bounded by the catalog size plus the 2% window,
+//   by appending to the caller's `.partial` on a non-cancel failure (an explicit cancel removes the
+//   target so the next download starts from zero), is bounded by the catalog size plus the 2% window,
 //   and follows no redirect EXCEPT the bounded hops the row pins by EXACT hostname (at most two).
 // - `store.ts` owns one injected INSTALL ROOT (`<agentDir>/video/models`): every path is built
 //   inside it through one check, an installed file's byte count is the one on disk, the digest of a
@@ -77,6 +78,25 @@ function scratchDir() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'odd-video-piper-')));
   scratch.push(dir);
   return dir;
+}
+
+function entriesUnder(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const found = [];
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      const relative = path.relative(dir, full);
+      if (entry.isDirectory()) {
+        found.push(`${relative}/`);
+        walk(full);
+      } else {
+        found.push(relative);
+      }
+    }
+  };
+  walk(dir);
+  return found.sort();
 }
 
 afterEach(() => {
@@ -1069,7 +1089,7 @@ describe('the piper download transport', () => {
     assert.deepEqual(fs.readFileSync(model), MODEL_BYTES);
   });
 
-  test('honours an abort without removing what it received', async () => {
+  test('on abort removes the target partial so the next download starts from zero', async () => {
     const partial = target();
     fs.writeFileSync(partial, ARCHIVE_BYTES.subarray(0, 5));
     const controller = new AbortController();
@@ -1081,7 +1101,60 @@ describe('the piper download transport', () => {
       () => downloadToFile(request({ fetchImpl, target: partial, signal: controller.signal })),
       refusal('cancelled', 'The download was cancelled.'),
     );
-    assert.deepEqual(fs.readFileSync(partial), ARCHIVE_BYTES.subarray(0, 5));
+    assert.equal(fs.existsSync(partial), false, 'the cancelled partial is removed');
+
+    const restarted = fakeFetch((index, url, init) => {
+      assert.equal(init.headers.range, undefined, 'the restarted download asks for no range');
+      return responseOf({
+        status: 200,
+        chunks: [ARCHIVE_BYTES],
+        headers: { 'content-length': String(ARCHIVE_BYTES.length) },
+      });
+    });
+    const result = await downloadToFile(request({ fetchImpl: restarted, target: partial }));
+    assert.deepEqual(result, { bytes: ARCHIVE_BYTES.length });
+    assert.deepEqual(fs.readFileSync(partial), ARCHIVE_BYTES);
+  });
+
+  test('keeps the bytes of a non-cancel stream failure as the resume point', async () => {
+    const partial = target();
+    const first = ARCHIVE_BYTES.subarray(0, 5);
+    const rest = ARCHIVE_BYTES.subarray(5);
+    const failing = fakeFetch(() => ({
+      status: 200,
+      redirected: false,
+      headers: { get: (name) => (String(name).toLowerCase() === 'content-length' ? String(ARCHIVE_BYTES.length) : null) },
+      body: {
+        getReader() {
+          let index = 0;
+          return {
+            read() {
+              if (index === 0) {
+                index = 1;
+                return Promise.resolve({ done: false, value: first });
+              }
+              return Promise.reject(new Error('connection reset'));
+            },
+            cancel() {
+              return Promise.resolve();
+            },
+          };
+        },
+      },
+    }));
+    await assert.rejects(
+      () => downloadToFile(request({ fetchImpl: failing, target: partial })),
+      refusal('request_failed', 'The piper download could not reach its source.'),
+    );
+    assert.deepEqual(fs.readFileSync(partial), first, 'the bytes already received stay on disk');
+
+    const resumed = fakeFetch((index, url, init) => {
+      assert.equal(init.headers.range, `bytes=${first.length}-`);
+      return responseOf({ status: 206, chunks: [rest], headers: { 'content-length': String(rest.length) } });
+    });
+    const result = await downloadToFile(request({ fetchImpl: resumed, target: partial }));
+    assert.deepEqual(result, { bytes: ARCHIVE_BYTES.length });
+    assert.deepEqual(fs.readFileSync(partial), ARCHIVE_BYTES);
   });
 });
 
@@ -1300,6 +1373,59 @@ describe('the piper binary install', () => {
     );
     assert.equal(fs.existsSync(path.join(root, 'piper', 'linux-x64', 'piper')), false, 'nothing was promoted');
   });
+
+  test('a cancelled binary download leaves no partial, half file or directory and restarts from zero', async () => {
+    const parent = scratchDir();
+    const root = modelsRoot(parent);
+    const catalog = fixtureCatalog();
+    const controller = new AbortController();
+    const chunks = [ARCHIVE_BYTES.subarray(0, 8), ARCHIVE_BYTES.subarray(8)];
+    const stalled = fakeFetch(() => responseOf({
+      headers: { 'content-length': String(ARCHIVE_BYTES.length) },
+      chunks,
+      hangAt: 1,
+    }));
+    let aborted = false;
+    await assert.rejects(
+      () => installBinary({
+        root,
+        platform: 'linux-x64',
+        hostPlatform: 'linux',
+        catalog,
+        fetchImpl: stalled,
+        signal: controller.signal,
+        report: () => ({ header: { glibcVersionRuntime: '2.35' } }),
+        onProgress: (progress) => {
+          if (!aborted && progress && progress.receivedBytes > 0) {
+            aborted = true;
+            controller.abort();
+          }
+        },
+      }),
+      refusal('cancelled', 'The download was cancelled.'),
+    );
+    assert.equal(aborted, true, 'the cancel happened while bytes were arriving');
+    assert.deepEqual(entriesUnder(root), [], 'no partial, half file or directory survives the cancel');
+
+    const restarted = fakeFetch((index, url, init) => {
+      assert.equal(init.headers.range, undefined, 'the restarted download asks for no range');
+      return responseOf({
+        status: 200,
+        chunks: [ARCHIVE_BYTES],
+        headers: { 'content-length': String(ARCHIVE_BYTES.length) },
+      });
+    });
+    const result = await installBinary({
+      root,
+      platform: 'linux-x64',
+      hostPlatform: 'linux',
+      catalog,
+      fetchImpl: restarted,
+      run: fakeTar(),
+      report: () => ({ header: { glibcVersionRuntime: '2.35' } }),
+    });
+    assert.equal(result.kind, 'binary');
+  });
 });
 
 // --- the Windows zip install -----------------------------------------------------------------
@@ -1436,6 +1562,55 @@ describe('the piper voice install', () => {
     assert.equal(fs.existsSync(path.join(root, 'voices', VOICE_ID, MODEL_NAME)), false,
       'the model that verified first is not promoted when the pair fails');
     assert.equal(fs.existsSync(path.join(root, 'voices', VOICE_ID, 'voice.json')), false, 'and no record claims it');
+  });
+
+  test('a cancelled voice pair removes both partials and the next install starts from zero', async () => {
+    const parent = scratchDir();
+    const root = modelsRoot(parent);
+    const catalog = fixtureCatalog();
+    const controller = new AbortController();
+    const configHead = CONFIG_BYTES.subarray(0, 4);
+    const stalled = server({
+      [MODEL_URL]: { chunks: [MODEL_BYTES], headers: { 'content-length': String(MODEL_BYTES.length) } },
+      [CONFIG_URL]: {
+        chunks: [configHead, CONFIG_BYTES.subarray(4)],
+        headers: { 'content-length': String(CONFIG_BYTES.length) },
+        hangAt: 1,
+      },
+    });
+    let aborted = false;
+    await assert.rejects(
+      () => installVoice({
+        root,
+        voice: VOICE_ID,
+        catalog,
+        fetchImpl: stalled,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (!aborted && progress && progress.receivedBytes > MODEL_BYTES.length) {
+            aborted = true;
+            controller.abort();
+          }
+        },
+      }),
+      refusal('cancelled', 'The download was cancelled.'),
+    );
+    assert.equal(aborted, true, 'the cancel happened while the second file was streaming');
+    assert.deepEqual(entriesUnder(root), [], 'neither partial, nor a half file or directory, survives the cancel');
+
+    const restartedCalls = [];
+    const restarted = fakeFetch((index, url, init) => {
+      restartedCalls.push({ url, init });
+      const body = url === MODEL_URL ? MODEL_BYTES : CONFIG_BYTES;
+      return responseOf({ headers: { 'content-length': String(body.length) }, chunks: [body] });
+    });
+    await installVoice({ root, voice: VOICE_ID, catalog, fetchImpl: restarted });
+    assert.equal(restartedCalls.length, 2);
+    for (const call of restartedCalls) {
+      assert.equal(call.init.headers.range, undefined, 'the voice pair starts again from byte 0');
+    }
+    assert.deepEqual(fs.readFileSync(path.join(root, 'voices', VOICE_ID, MODEL_NAME)), MODEL_BYTES);
+    assert.deepEqual(fs.readFileSync(path.join(root, 'voices', VOICE_ID, CONFIG_NAME)), CONFIG_BYTES);
   });
 
   test('refuses a voice the catalog does not name before asking for anything', async () => {
