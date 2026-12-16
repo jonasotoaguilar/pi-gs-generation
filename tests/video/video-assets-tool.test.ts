@@ -740,11 +740,17 @@ describe('the default wiring', () => {
     const cwd = path.join(root, 'project');
     fs.mkdirSync(cwd, { recursive: true });
     const agentDir = path.join(root, 'agent');
+    fs.mkdirSync(agentDir, { recursive: true });
+    // The global document is the base default: the documents are the shipped reading's source of
+    // truth, and Pi's session snapshot is only the fallback for an unreadable document.
+    fs.writeFileSync(
+      path.join(agentDir, 'settings.json'),
+      `${JSON.stringify({ videoGeneration: { video: 'pixabay' } }, null, 2)}\n`,
+      'utf8',
+    );
     const seen = { cache: null };
     const tool = TOOL.createVideoAssetsTool({
       env: { PI_CODING_AGENT_DIR: agentDir },
-      // Pi's own merged settings view, which is what the shipped reading asks for first.
-      pi: { getSettings: () => ({ videoGeneration: { video: 'pixabay' } }) },
       readiness: { probe: () => 'ready' },
       run: async () => OK,
       stockFetch: async ({ cache }) => {

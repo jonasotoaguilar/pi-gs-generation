@@ -1182,11 +1182,11 @@ function localModelsRoot(env) {
   return path.join(agentDirectory(env), "image-models");
 }
 
-// The runtime binding, decided ONCE when the tool registers: an injected one is used as given —
-// including `null`, which is how a suite proves the absent-runtime state without installing
-// anything — and otherwise this build PROBES whether the native module resolves, beside the package
-// or in the copy `/image-generation` installs under Pi's agent directory. Nothing is a
-// dependency and nothing is cached across registrations.
+// The runtime binding, resolved ONCE on the tool's first invocation (never at registration): an
+// injected one is used as given — including `null`, which is how a suite proves the absent-runtime
+// state without installing anything — and otherwise this build PROBES whether the native module
+// resolves, beside the package or in the copy `/image-generation` installs under Pi's agent
+// directory. Nothing is a dependency and nothing is cached across tool instances.
 function localBindingFor(settings, env) {
   if (Object.prototype.hasOwnProperty.call(settings, "localBinding")) return settings.localBinding;
   const installer = optionalModule("local/runtime-install.ts");
@@ -1829,11 +1829,20 @@ function createImageGenerateTool(options) {
   const io = settings.io !== null && typeof settings.io === "object" ? { ...IO, ...settings.io } : IO;
   const env = settings.env !== null && typeof settings.env === "object" ? settings.env : process.env;
   const deadlineMs = Number.isFinite(settings.deadlineMs) && settings.deadlineMs > 0 ? settings.deadlineMs : DEFAULT_DEADLINE_MS;
-  // The schema is fixed for the life of this registration and holds no provider and no
-  // model, so there is nothing to compose here. The ONE registration-time question is whether
-  // the local runtime binding resolves: that is a `require` in a `try`, never a network or a model
-  // read, and it is what lets the resolution offer an installed local model at all.
-  const localBinding = localBindingFor(settings, env);
+  // The schema is fixed for the life of this registration and holds no provider and no model, so
+  // there is nothing to compose at registration. The runtime binding is NOT probed here: the probe
+  // loads the native module, whose own library prints its Vulkan/CPU backend lines to stderr when it
+  // loads, and a session that never generates locally must not pay that at startup. It is resolved
+  // once on the first invocation and reused from then on.
+  let bindingResolved = false;
+  let cachedBinding = null;
+  const resolveLocalBinding = () => {
+    if (!bindingResolved) {
+      bindingResolved = true;
+      cachedBinding = localBindingFor(settings, env);
+    }
+    return cachedBinding;
+  };
   return {
     name: TOOL_NAME,
     label: TOOL_LABEL,
@@ -1846,7 +1855,7 @@ function createImageGenerateTool(options) {
     // ones this descriptor keeps: the exposure changes who may call it, not what it does.
     exposure: 'codemode',
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
-      return executeImageGeneration({ settings, io, env, deadlineMs, params, signal, ctx, localBinding });
+      return executeImageGeneration({ settings, io, env, deadlineMs, params, signal, ctx, localBinding: resolveLocalBinding() });
     },
   };
 }

@@ -648,6 +648,24 @@ describe('the real picker answers the CSI-u default and session keys', () => {
       settings.clearSessionVideoSettings(sessionCtx);
     }
   });
+
+  test('a stale Pi snapshot cannot hide a d write: the global document is the answer', () => {
+    const dir = scratchDir('odd-video-command-deps-stale-');
+    const env = { PI_CODING_AGENT_DIR: dir };
+    const file = path.join(dir, 'settings.json');
+    fs.writeFileSync(file, `${JSON.stringify({ videoGeneration: { engine: 'ffmpeg' } }, null, 2)}\n`, 'utf8');
+    // Pi's snapshot was taken at session load: it does not see the write yet.
+    const pi = { getSettings: () => ({ videoGeneration: { engine: 'ffmpeg' } }) };
+    realSessionSequence += 1;
+    const sessionCtx = {
+      cwd: dir,
+      sessionManager: { getSessionId: () => `deps-stale-session-${realSessionSequence}` },
+    };
+    const deps = createVideoCommandDeps({ ctx: sessionCtx, pi, env, resolveEngine: async () => null });
+    deps.writeSetting({ document: 'global', key: 'engine', value: 'hyperframes' });
+    assert.deepEqual(deps.readSettings().effective, { engine: 'hyperframes' });
+    assert.deepEqual(deps.readSettings().scope, { engine: 'global' });
+  });
 });
 
 describe('enter on an option row', () => {
