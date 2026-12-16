@@ -8,9 +8,12 @@
 // selection: the two-scope model (odd/tasks/panel-defects.md L3) is the base default and a session
 // override. No environment variable supplies a setting value.
 //
-// Reading asks the host first: `pi.getSettings()[NAMESPACE]` is the block as Pi itself resolved it;
-// without that API the global document is read directly. The session override (`u`) is merged last,
-// so it wins over the base default for the life of its Pi session and is never written to disk.
+// Reading asks the documents first: the global document (`<agent dir>/settings.json`) is the base
+// default, and the session override (`u`) is merged last, so it wins for the life of its Pi session
+// and is never written to disk. Pi's own `pi.getSettings()` snapshot is only the fallback for an
+// unreadable document: it is taken at session load, so it would answer a value a `d` write already
+// replaced, and its project-over-global merge is not a scope this model reads. No environment
+// variable supplies a setting value.
 //
 // The block holds one string key per catalog section — `video`, `tts`, `music`, `engine` — and each
 // value must be an option id OF THAT SECTION (`sections.isOption`). A value stored under the wrong
@@ -193,20 +196,35 @@ function clearSessionVideoSettings(ctx) {
   return sessionKey === '' ? false : sessionOverrides.delete(sessionKey);
 }
 
-// The stored block, as Pi itself resolved it when `pi.getSettings()` exists, else the global
-// document. The session override is merged over either, so the session always wins. An unset key is
-// simply absent.
+// Pi's own snapshot of the settings block, or `null` when this host offers none it can answer.
+// `pi.getSettings()` answers the settings Pi loaded when the session started: it is never re-read
+// after a document write, and it is Pi's merged view (project over global), which the two-scope
+// model does not read. It is therefore only a FALLBACK for a document that cannot be read, never
+// the source over the documents.
+function hostBlock(pi) {
+  if (!pi || typeof pi.getSettings !== 'function') return null;
+  try {
+    const hostSettings = pi.getSettings();
+    return isPlainObject(hostSettings) ? blockFrom(hostSettings) : null;
+  } catch {
+    return null;
+  }
+}
+
+// The stored block. The documents are the source of truth: they are what `/video-generation`
+// writes, and Pi's `getSettings()` snapshot is not re-read after that write (it would answer a
+// value `d` already replaced, and Pi's own merge includes the project document this model does not
+// read). The snapshot is used only when the documents cannot be read. The session override is
+// merged last, so the session always wins.
 function readVideoSettings({ pi, ctx, env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
   let stored;
-  if (pi && typeof pi.getSettings === 'function') {
-    try {
-      const hostSettings = pi.getSettings();
-      if (isPlainObject(hostSettings)) stored = blockFrom(hostSettings);
-    } catch {
-      /* fall through to the documents, which Pi also owns */
-    }
+  try {
+    stored = readFromDocuments({ env, fs: fsImpl });
+  } catch (error) {
+    const snapshot = hostBlock(pi);
+    if (snapshot === null) throw error;
+    stored = snapshot;
   }
-  if (stored === undefined) stored = readFromDocuments({ env, fs: fsImpl });
   return { ...stored, ...sessionVideoSettings(ctx) };
 }
 

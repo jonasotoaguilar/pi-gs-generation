@@ -410,8 +410,9 @@ describe('the videoGeneration settings block', () => {
       music: 'global',
       engine: 'global',
     });
-    // The same override wins over the host's own snapshot too.
-    const pi = { getSettings: () => ({ [settings.NAMESPACE]: { ...global } }) };
+    // The same override wins over the host's own snapshot too, and the documents win over that
+    // snapshot: a stale Pi view (loaded at session start, before `d` wrote) cannot hide the write.
+    const pi = { getSettings: () => ({ [settings.NAMESPACE]: { ...global, video: 'pixabay', tts: 'piper' } }) };
     assert.deepEqual(settings.readVideoSettings({ pi, ctx, env: fixture.env }), { ...global, tts: 'azure' });
     // Another Pi session sees only the base default.
     const other = sessionContext();
@@ -440,15 +441,16 @@ describe('the videoGeneration settings block', () => {
     });
   });
 
-  test('the host settings view is read first, and a throwing view falls back to the documents', () => {
+  test('the documents win over a stale host snapshot, and the host view is only the fallback', () => {
     const fixture = settingsFixture();
     writeDocument(fixture.globalFile, { [settings.NAMESPACE]: { tts: 'piper' } });
-    const pi = {
+    // A snapshot taken before a `d` write: it still carries the old value (and Pi's project-merged
+    // keys). The document the write landed in is the answer.
+    const stale = {
       getSettings: () => ({ [settings.NAMESPACE]: { tts: 'elevenlabs', video: 'pixabay', future: 1 } }),
     };
-    assert.deepEqual(settings.readVideoSettings({ pi, ctx: fixture.untrusted, env: fixture.env }), {
-      tts: 'elevenlabs',
-      video: 'pixabay',
+    assert.deepEqual(settings.readVideoSettings({ pi: stale, ctx: fixture.untrusted, env: fixture.env }), {
+      tts: 'piper',
     });
 
     const throwing = {
@@ -459,10 +461,22 @@ describe('the videoGeneration settings block', () => {
     assert.deepEqual(settings.readVideoSettings({ pi: throwing, ctx: fixture.untrusted, env: fixture.env }), {
       tts: 'piper',
     });
+  });
 
-    // The host view IS Pi's resolved truth: when it holds no block, the documents are not re-read.
+  test('an unreadable document falls back to the host snapshot, and without one it is a refusal', () => {
+    const fixture = settingsFixture();
+    writeText(fixture.globalFile, '{\n  "videoGeneration": {"tts": "piper",}\n}\n');
+    const pi = { getSettings: () => ({ [settings.NAMESPACE]: { tts: 'azure' } }) };
+    assert.deepEqual(settings.readVideoSettings({ pi, ctx: fixture.untrusted, env: fixture.env }), {
+      tts: 'azure',
+    });
     const withoutBlock = { getSettings: () => ({ theme: 'dark' }) };
     assert.deepEqual(settings.readVideoSettings({ pi: withoutBlock, ctx: fixture.untrusted, env: fixture.env }), {});
+    refuses(
+      () => settings.readVideoSettings({ ctx: fixture.untrusted, env: fixture.env }),
+      'The video settings document is not a JSON object.',
+      'invalid_file',
+    );
   });
 
   test('a malformed document is a refusal, not an empty block', () => {
