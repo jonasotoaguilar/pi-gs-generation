@@ -6,8 +6,9 @@
 //   caller's `.partial` target from the bytes already on disk, never writes past the size the
 //   catalog states, follows no redirect EXCEPT the one bounded publisher hop a digest-pinned
 //   Hugging Face catalog entry needs (at most two, to an exact operator host, never retried),
-//   makes ONE attempt, honours an abort signal at every await and removes nothing: a cancelled
-//   download leaves the partial intact and resumable.
+//   makes ONE attempt, and honours an abort signal at every await: an explicit cancel removes the
+//   target partial so the next download starts from zero, while any other failure keeps the bytes
+//   already written as the resume point.
 // - It streams to disk as the chunks arrive (a gigabyte is never held in memory), reports bytes
 //   always and a total plus a percentage only when the source declares a length, and returns the
 //   final byte count. The digest stays the store's check, never the transport's.
@@ -293,9 +294,9 @@ test('7. refuses a redirect and never follows it', async () => {
   assert.equal(fs.existsSync(target), false, 'and nothing is written');
 });
 
-// --- 4. cancel keeps the partial ---------------------------------------------------------
+// --- 4. cancel removes the partial; other failures keep it resumable ---------------------
 
-test('8. aborts mid-download, leaving the partial intact and resumable', async () => {
+test('8. aborts mid-download, removes the partial and the next download starts from zero', async () => {
   const root = scratchDir();
   const target = path.join(root, 'tiny.gguf.partial');
   const chunks = [bytesOf(1024, 1), bytesOf(1024, 2), bytesOf(2048, 3)];
@@ -322,21 +323,64 @@ test('8. aborts mid-download, leaving the partial intact and resumable', async (
 
   const error = await refusalOf(pending);
   assert.equal(error.code, 'cancelled');
-  assert.equal(fs.existsSync(target), true, 'the partial is not removed on cancel');
-  assert.deepEqual(fs.readFileSync(target), chunks[0], 'a valid prefix of the model is on disk');
+  assert.equal(fs.existsSync(target), false, 'the partial is removed on cancel');
+  assert.deepEqual(fs.readdirSync(root), [], 'the cancelled download leaves nothing behind');
   assert.equal(stalled.calls.length, 1, 'a cancel is never retried');
 
-  // The same partial, resumed: the download finishes where the cancel stopped it.
+  // A fresh download of the same target starts at byte 0, with no Range resume.
+  const restarted = fakeFetch(() => responseOf({
+    status: 200,
+    headers: { 'content-length': String(WEIGHTS_BYTES) },
+    chunks,
+  }));
+  const result = await downloadToFile(downloadRequest(target, { fetchImpl: restarted }));
+
+  assert.equal(restarted.calls[0].init.headers.range, undefined, 'the restarted download asks for no range');
+  assert.equal(result.bytes, WEIGHTS_BYTES);
+  assert.deepEqual(fs.readFileSync(target), Buffer.concat(chunks), 'the restarted download completes the file');
+});
+
+test('8b. a non-cancel stream failure keeps the bytes already written as the resume point', async () => {
+  const root = scratchDir();
+  const target = path.join(root, 'tiny.gguf.partial');
+  const first = bytesOf(1024, 1);
+  const rest = bytesOf(WEIGHTS_BYTES - first.length, 2);
+  const failing = fakeFetch(() => ({
+    status: 200,
+    redirected: false,
+    headers: headerBag({ 'content-length': String(WEIGHTS_BYTES) }),
+    body: {
+      getReader() {
+        let index = 0;
+        return {
+          read() {
+            if (index === 0) {
+              index = 1;
+              return Promise.resolve({ done: false, value: first });
+            }
+            return Promise.reject(new Error('connection reset'));
+          },
+          cancel() {
+            return Promise.resolve();
+          },
+        };
+      },
+    },
+  }));
+
+  const error = await refusalOf(downloadToFile(downloadRequest(target, { fetchImpl: failing })));
+  assert.equal(error.code, 'request_failed');
+  assert.deepEqual(fs.readFileSync(target), first, 'the bytes already received stay on disk');
+
   const resumed = fakeFetch(() => responseOf({
     status: 206,
-    headers: { 'content-length': String(WEIGHTS_BYTES - chunks[0].length) },
-    chunks: [chunks[1], chunks[2]],
+    headers: { 'content-length': String(rest.length) },
+    chunks: [rest],
   }));
   const result = await downloadToFile(downloadRequest(target, { fetchImpl: resumed }));
-
-  assert.equal(resumed.calls[0].init.headers.range, 'bytes=1024-', 'resumed from exactly the bytes left');
+  assert.equal(resumed.calls[0].init.headers.range, 'bytes=1024-', 'the failure left a resumable partial');
   assert.equal(result.bytes, WEIGHTS_BYTES);
-  assert.deepEqual(fs.readFileSync(target), Buffer.concat(chunks), 'the resumed download completes the file');
+  assert.deepEqual(fs.readFileSync(target), Buffer.concat([first, rest]));
 });
 
 // --- 5. progress --------------------------------------------------------------------------
@@ -431,6 +475,49 @@ test('10. a completed download whose bytes are wrong is refused by the store\'s 
   const installed = await store.installModel({ root: fresh, id: 'tiny', catalog: [entry], transport: good });
   assert.equal(installed.check, 'hash', 'the digest decided');
   assert.deepEqual(store.listInstalled(fresh, [entry]).map((item) => item.id), ['tiny']);
+});
+
+test('10b. cancelling through the store removes the partial and the next install starts from byte 0', async () => {
+  const root = scratchDir();
+  const controller = new AbortController();
+  const chunks = [bytesOf(1024, 1), bytesOf(WEIGHTS_BYTES - 1024, 2)];
+  const stalled = fakeFetch(() => responseOf({
+    headers: { 'content-length': String(WEIGHTS_BYTES) },
+    chunks,
+    hangAt: 1,
+  }));
+  const transport = createDownloadTransport({ catalog: [TINY], fetchImpl: stalled });
+
+  await assert.rejects(
+    store.installModel({
+      root,
+      id: 'tiny',
+      catalog: [TINY],
+      transport,
+      signal: controller.signal,
+      onProgress: (progress) => {
+        if (progress.receivedBytes === 1024) controller.abort();
+      },
+    }),
+    (error) => error instanceof store.LocalStoreError,
+  );
+  assert.equal(controller.signal.aborted, true);
+  assert.deepEqual(fs.readdirSync(root), [], 'the cancelled install leaves no partial or half file');
+
+  const restarted = fakeFetch(() => responseOf({
+    status: 200,
+    headers: { 'content-length': String(WEIGHTS_BYTES) },
+    chunks,
+  }));
+  const installed = await store.installModel({
+    root,
+    id: 'tiny',
+    catalog: [TINY],
+    transport: createDownloadTransport({ catalog: [TINY], fetchImpl: restarted }),
+  });
+  assert.equal(restarted.calls[0].init.headers.range, undefined, 'the restart asks for the whole file from byte 0');
+  assert.equal(installed.bytes, WEIGHTS_BYTES);
+  assert.deepEqual(fs.readdirSync(root), ['tiny.gguf']);
 });
 
 // T29 (S33b): the URL fetched is the CATALOG COMPONENT's own published source, and a caller's source
@@ -765,7 +852,7 @@ test('17. resumes across the hop: the Range survives it and the partial complete
   assert.deepEqual(fs.readFileSync(target), Buffer.concat([first, rest]), 'the partial is completed, not restarted');
 });
 
-test('18. aborts after the hop, leaving the partial intact and never retried', async () => {
+test('18. aborts after the hop, removing the partial and never retried', async () => {
   const root = scratchDir();
   const entry = hubEntry();
   const target = path.join(root, `${entry.id}.gguf.partial`);
@@ -791,19 +878,22 @@ test('18. aborts after the hop, leaving the partial intact and never retried', a
   const error = await refusalOf(pending);
   assert.equal(error.code, 'cancelled');
   assert.equal(stalled.calls.length, 2, 'the source and the one hop, and a cancel is never a retry');
-  assert.deepEqual(fs.readFileSync(target), chunks[0], 'a valid prefix of the model survives the cancel');
+  assert.equal(fs.existsSync(target), false, 'the cancelled partial is removed');
+  assert.deepEqual(fs.readdirSync(root), [], 'the cancelled download leaves nothing behind');
 
-  // The same partial, resumed: the Hop happens again and the download finishes where the cancel left it.
-  const resumed = fakeFetch((index) => (index === 0
+  // A fresh download of the same target asks for the full file from byte 0, through the hop again.
+  const restarted = fakeFetch((index) => (index === 0
     ? responseOf({ status: 302, headers: { location: CDN_SIGNED } })
     : responseOf({
-      status: 206,
-      headers: { 'content-length': String(WEIGHTS_BYTES - chunks[0].length) },
-      chunks: [chunks[1], chunks[2]],
+      status: 200,
+      headers: { 'content-length': String(WEIGHTS_BYTES) },
+      chunks,
     })));
-  const result = await createDownloadTransport({ catalog: [entry], fetchImpl: resumed })(hopRequest(root, entry));
+  const result = await createDownloadTransport({ catalog: [entry], fetchImpl: restarted })(hopRequest(root, entry));
 
-  assert.equal(resumed.calls[0].init.headers.range, 'bytes=1024-', 'resumed from exactly the bytes left');
+  for (const call of restarted.calls) {
+    assert.equal(call.init.headers.range, undefined, 'the restarted download asks for no range');
+  }
   assert.equal(result.bytes, WEIGHTS_BYTES);
   assert.deepEqual(fs.readFileSync(target), Buffer.concat(chunks));
 });

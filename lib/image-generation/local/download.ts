@@ -33,8 +33,9 @@
 //   (`301`, `302`, `303`, `307`, `308`) can trigger another request at all: a `304` — or any other
 //   `3xx` — is refused however eligible the entry is, released without being read.
 // - `signal` is honoured at every await: the pending read races the abort, so a stalled source wakes
-//   at once. A cancel throws `cancelled` and REMOVES NOTHING — every byte received is a valid
-//   prefix, which is what makes the partial resumable.
+//   at once. An explicit cancel throws `cancelled` and REMOVES the target file, so the next download
+//   starts from zero. Any other failure keeps the bytes already written as the resume point; a
+//   refusal before writing leaves no file behind.
 // - Progress is bytes received, and the total with a percentage ONLY when the source declares a
 //   length; nothing here invents a total, so a caller with none shows bytes instead.
 // - The return value is the final byte count. The digest is the store's check and not the
@@ -394,112 +395,124 @@ async function downloadToFile(options: DownloadOptions = {}) {
   const fetchImpl = typeof settings.fetchImpl === 'function' ? settings.fetchImpl : globalThis.fetch;
   if (typeof fetchImpl !== 'function') throw new DownloadError('request_failed');
   const url = checkedSource(settings.url, settings.expectedHost);
-  if (isAborted(settings.signal)) throw new DownloadError('cancelled');
   const target = settings.target;
   if (typeof target !== 'string' || target === '') throw new DownloadError('request_failed');
 
-  // What is already on disk is the resume point. The file is only read here: it is created once the
-  // answer has been accepted, so a refused response leaves the directory exactly as it was.
-  let start = 0;
-  const existing = statsOf(target);
-  if (existing !== null) {
-    if (!existing.isFile()) throw new DownloadError('request_failed');
-    start = existing.size;
-  }
-  if (start > limit) throw new DownloadError('partial_too_large');
-
-  const response = await acceptedResponse({
-    url,
-    signal: settings.signal,
-    allowPublisherRedirects: settings.allowPublisherRedirects === true,
-  }, fetchImpl, start);
-
-  const status = response && Number.isInteger(response.status) ? response.status : 0;
-  if (status !== 200 && status !== 206) {
-    discardBody(response);
-    throw new DownloadError('request_failed');
-  }
-  // A source that answers a Range request with the whole file would have it appended a second time.
-  if (status === 200 && start > 0) {
-    discardBody(response);
-    throw new DownloadError('resume_refused');
-  }
-
-  const declared = declaredLengthOf(response);
-  const total = declared === null ? undefined : start + declared;
-  if (typeof total === 'number' && total > limit) {
-    discardBody(response);
-    throw new DownloadError('declared_too_large');
-  }
-
-  const reader = readerOf(response.body);
-  let fd;
   try {
-    fd = fs.openSync(target, 'a', 0o600);
-  } catch {
-    cancelReader(reader);
-    throw new DownloadError('request_failed');
-  }
-
-  // The bytes actually on disk decide where the append starts, not the number read a moment ago.
-  let received = start;
-  try {
-    received = fs.fstatSync(fd).size;
-  } catch {
-    closeQuietly(fd);
-    cancelReader(reader);
-    throw new DownloadError('request_failed');
-  }
-  if (received > limit) {
-    closeQuietly(fd);
-    cancelReader(reader);
-    throw new DownloadError('partial_too_large');
-  }
-
-  const gate = abortGate(settings.signal);
-  let finished = false;
-  try {
-    // What was already on disk is reported; a fresh file with no declared total has nothing to say,
-    // so no line claims anything about a download that has not started.
-    if (received > 0 || typeof total === 'number') reportProgress(settings.onProgress, received, total);
-    for (;;) {
-      if (isAborted(settings.signal)) throw new DownloadError('cancelled');
-      const pull = Promise.resolve().then(() => reader.next());
-      // A read the race walks away from must never become an unhandled rejection.
-      pull.catch(() => {});
-      let outcome;
-      try {
-        outcome = gate ? await Promise.race([pull, gate.promise]) : await pull;
-      } catch {
-        throw new DownloadError(isAborted(settings.signal) ? 'cancelled' : 'request_failed');
-      }
-      if (outcome === ABORTED) throw new DownloadError('cancelled');
-      if (!outcome || outcome.done === true) {
-        finished = true;
-        break;
-      }
-      const chunk = chunkBytes(outcome.value);
-      if (chunk === null) throw new DownloadError('request_failed');
-      // Never write past the cap: the chunk that would cross it is refused as a whole.
-      if (received + chunk.length > limit) throw new DownloadError('too_large');
-      try {
-        fs.writeSync(fd, chunk);
-      } catch {
-        throw new DownloadError('request_failed');
-      }
-      received += chunk.length;
-      reportProgress(settings.onProgress, received, total);
-    }
     if (isAborted(settings.signal)) throw new DownloadError('cancelled');
-    if (typeof total === 'number' && received !== total) throw new DownloadError('truncated');
-  } finally {
-    if (gate) gate.release();
-    // A read stopped early (an abort, a refusal) is released without waiting for it.
-    if (!finished) cancelReader(reader);
-    closeQuietly(fd);
-  }
 
-  return { bytes: received };
+    // What is already on disk is the resume point. The file is only read here: it is created once the
+    // answer has been accepted, so a refused response leaves the directory exactly as it was.
+    let start = 0;
+    const existing = statsOf(target);
+    if (existing !== null) {
+      if (!existing.isFile()) throw new DownloadError('request_failed');
+      start = existing.size;
+    }
+    if (start > limit) throw new DownloadError('partial_too_large');
+
+    const response = await acceptedResponse({
+      url,
+      signal: settings.signal,
+      allowPublisherRedirects: settings.allowPublisherRedirects === true,
+    }, fetchImpl, start);
+
+    const status = response && Number.isInteger(response.status) ? response.status : 0;
+    if (status !== 200 && status !== 206) {
+      discardBody(response);
+      throw new DownloadError('request_failed');
+    }
+    // A source that answers a Range request with the whole file would have it appended a second time.
+    if (status === 200 && start > 0) {
+      discardBody(response);
+      throw new DownloadError('resume_refused');
+    }
+
+    const declared = declaredLengthOf(response);
+    const total = declared === null ? undefined : start + declared;
+    if (typeof total === 'number' && total > limit) {
+      discardBody(response);
+      throw new DownloadError('declared_too_large');
+    }
+
+    const reader = readerOf(response.body);
+    let fd;
+    try {
+      fd = fs.openSync(target, 'a', 0o600);
+    } catch {
+      cancelReader(reader);
+      throw new DownloadError('request_failed');
+    }
+
+    // The bytes actually on disk decide where the append starts, not the number read a moment ago.
+    let received = start;
+    try {
+      received = fs.fstatSync(fd).size;
+    } catch {
+      closeQuietly(fd);
+      cancelReader(reader);
+      throw new DownloadError('request_failed');
+    }
+    if (received > limit) {
+      closeQuietly(fd);
+      cancelReader(reader);
+      throw new DownloadError('partial_too_large');
+    }
+
+    const gate = abortGate(settings.signal);
+    let finished = false;
+    try {
+      // What was already on disk is reported; a fresh file with no declared total has nothing to say,
+      // so no line claims anything about a download that has not started.
+      if (received > 0 || typeof total === 'number') reportProgress(settings.onProgress, received, total);
+      for (;;) {
+        if (isAborted(settings.signal)) throw new DownloadError('cancelled');
+        const pull = Promise.resolve().then(() => reader.next());
+        // A read the race walks away from must never become an unhandled rejection.
+        pull.catch(() => {});
+        let outcome;
+        try {
+          outcome = gate ? await Promise.race([pull, gate.promise]) : await pull;
+        } catch {
+          throw new DownloadError(isAborted(settings.signal) ? 'cancelled' : 'request_failed');
+        }
+        if (outcome === ABORTED) throw new DownloadError('cancelled');
+        if (!outcome || outcome.done === true) {
+          finished = true;
+          break;
+        }
+        const chunk = chunkBytes(outcome.value);
+        if (chunk === null) throw new DownloadError('request_failed');
+        // Never write past the cap: the chunk that would cross it is refused as a whole.
+        if (received + chunk.length > limit) throw new DownloadError('too_large');
+        try {
+          fs.writeSync(fd, chunk);
+        } catch {
+          throw new DownloadError('request_failed');
+        }
+        received += chunk.length;
+        reportProgress(settings.onProgress, received, total);
+      }
+      if (isAborted(settings.signal)) throw new DownloadError('cancelled');
+      if (typeof total === 'number' && received !== total) throw new DownloadError('truncated');
+    } finally {
+      if (gate) gate.release();
+      // A read stopped early (an abort, a refusal) is released without waiting for it.
+      if (!finished) cancelReader(reader);
+      closeQuietly(fd);
+    }
+
+    return { bytes: received };
+  } catch (error) {
+    if (error instanceof DownloadError && error.code === 'cancelled') {
+      try {
+        fs.unlinkSync(target);
+      } catch {
+        /* nothing was written or the OS already removed it */
+      }
+    }
+    throw error;
+  }
 }
 
 function statsOf(target) {
