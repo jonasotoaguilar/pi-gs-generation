@@ -1,66 +1,45 @@
 ---
 name: video-generation
-description: "Trigger: make a video, video_assets, video_compose, create a short, explainer video, narrated video, add voiceover, stock footage video, generated clip, render a video."
+description: "Trigger: video, short/reel, explainer/presentation, demo, trailer/cinematic, educational, report/update/news, narrative/series, silent b-roll, TTS/stock/local AI; video_assets, video_compose."
 license: Apache-2.0
 metadata:
   author: gentleman-programming
-  version: "1.0"
+  version: "2.0"
 ---
 
 ## Activation Contract
 
-Use for a video production: a short, explainer, narrated or silent stock or generated cut. Not a still image (`image-generation`); `probe` reads a file.
-
-`video_assets` and `video_compose` are CODEMODE tools: they are not in your declared tool list and cannot be called directly. Every call is a codemode script that awaits `tools.video_assets({ operation, ... })` and `tools.video_compose({ operation, slug, ... })` — each method takes one object with the tool's arguments, and the result is what the call resolves to. Calling either before this skill was read is refused by the tool itself.
+- Video only (not stills → image-generation); read first; CODEMODE tools.video_assets/tools.video_compose; stills: skills/image-generation/SKILL.md → tools.image_generate.
+- Picker: video Pexels/Pixabay/Wan; tts Piper/Azure/ElevenLabs/Google; music Freesound/synth; engine ffmpeg/HyperFrames; /video-generation (d default, u session); no option param.
 
 ## Hard Rules
 
-- `video_assets` `preflight` first, for the sections this piece uses, before any other step.
-- `ok: false` means stop: no plan, script, fetch or render. Report each `remedy` verbatim, naming `/video-generation`. Never switch an option or work around it. Resume on a fresh `ok: true`.
-- The `video` option decides the pixels: `pexels` or `pixabay` fetch stock, a `wan*` entry generates, a piece is never both. No operation takes a provider, engine or option: the configured option is the only one used, nothing is chosen by the model.
-- Report every refusal verbatim and stop; a `hyperframes` refusal is final: no `ffmpeg` fallback, no retry.
-- Media comes from the tools only: name no file they did not record.
+- preflight first; ok:false stop/report remedy verbatim; fresh ok:true resumes.
+- Stock↔Wan exclusive; tools-only media; refusals verbatim; HyperFrames final.
+- Gates: narrate sample:true paid/long; Wan confirm; first-frame look test; one change/iter vs baseline; approve replacement; rights honesty. No manifest/prompt hash/log/cost ledger; no upload.
+- Never invent rights/likeness/claims; record licence/author; no baked text; one master/language.
 
 ## Decision Gates
 
-| After | Stop for approval before |
+| Situation | Action |
 | --- | --- |
-| `plan` written | `script` |
-| One `narrate` with `sample: true` | the batch |
-| One `video_generate` sample clip | the longer clip |
-| `timeline` written | `render` |
-
-One approval, one gate.
+| Vague/thin | intake + directions |
+| Unclear/failed | sample/confirm first; reference; fix; 2 rounds/3 takes |
 
 ## Execution Steps
 
-1. `video_assets` `preflight`; stop on it.
-2. `plan`; gate.
-3. `script`; one `narrate` with `sample: true`; gate.
-4. `scene_plan`; stock (`stock_search`, `stock_fetch`), `file_import`, or a `video_generate` sample; gate; `narrate`; then `music_search`, `music_fetch` or `music_synthesize`.
-5. `timeline`; gate.
-6. `video_compose` `render`, `probe`; the review, the report; `publish_package` once it passes.
+1. Triage/intake ≤5–7: clear/vague/thin; goal+audience; platform+placement, duration/ratio; style/direction+tone (options); languages+captions; CTA; assets (own app images/photos/screenshots, generate stills, stock); must-haves/avoid/rights/disclosure; thin→defaults, freedom→assumptions.
+2. Direction round if ambiguous: 3–4 (style/grammar/pacing/audio; best/trade-off); recommend; proceed on freedom.
+3. Contract+preflight: plan.json required + shape 16:9|9:16|1:1|4:5|21:9, duration_class short|long, languages, style/tone/audience/cta, captions burn|sidecar|both|none; artifacts as needed (stills+voice→script+timeline; no manifest/hash unless reproduce/edit/project); script.<lang>/timeline.<lang> if multi-language.
+4. Assets+script: 2.5 w/s, 2–7-word beats; hook first (1–3 s short/5 s long); narrate sample:true paid/long + language/locale; music synth default/Freesound licence+API non-commercial; ducking; stills own/generate/stock; Wan hero only (seed/size, 3 takes); stills/Ken Burns/motion rest; one change/iter vs baseline; first-frame look test.
+5. Compose+captions: ffmpeg stills/clips/overlays/narration; HyperFrames UI/charts/type/presentation; shapes L/V/S/F+21:9; captions ≤2 lines, ~42 chars/line, ≤20 chars/s, safe zones; sidecar SRT; captions_mode/caption_style; video_compose language (same master, per-language audio/captions, no baked text).
+6. Verify/QC: probe ±1 s vs plan, streams/audio, loudness/clipping/silence, caption timing/legibility/safe zone; sample first/mid/end + segment/transition; read frames (recorded≠passed); 2 rounds, 3 takes/shot.
+7. Deliver/publish: targets, metadata, thumbnail via image_generate, sidecar captions, language variants final.<lang>.mp4/captions.<lang>.srt; no upload; optimize if needed.
 
 ## Output Contract
 
-Each phase writes its artifact with `artifact_write`, reads it with `artifact_read`; `status` resumes. Report the output file, the determinism line, the probe numbers, every licence and attribution.
+Report artifacts, shape/duration/determinism, probe, captions, licences, QC findings, refusals, publish folders.
 
 ## References
 
-One file per phase under `references/`; load only its phase:
-
-| Phase | Load |
-| --- | --- |
-| Plan | `plan.md` |
-| Script | `script-voice.md` |
-| Stock | `stock.md` |
-| Generate | `generate.md`, `clip-craft.md` |
-| Music | `music-audio.md` |
-| Compose | `compose.md` |
-| Publish | `publish.md` |
-| HyperFrames | `hyperframes.md` |
-| Review | `qc-review.md` |
-| Words | `prompting.md` |
-| Kind | `workflows/explainer.md`, `workflows/short-social.md`, `workflows/product-demo.md`, `workflows/silent-broll.md` |
-
-- `assets/plan.json`, `assets/script.json`, `assets/scene_plan.json`, `assets/timeline.json`, `assets/publish.json` — templates; `NOTICE.md`: attribution.
+references/: video-types.md, direction-and-film-grammar.md, platforms-and-specs.md, psychology-and-hooks.md, audio-and-voice.md, captions-and-localization.md, visuals-and-stills.md, compose-and-render.md, hyperframes.md, qc-and-verify.md, reproducibility.md; compose/hyperframes/: composition.md, animation.md, cli.md, design.md. assets/*.json; NOTICE.md.

@@ -1,61 +1,49 @@
 # Steps, flags and project files
 
-## The pipeline order
+Read when: running or debugging a HyperFrames step, reading a flag, or reading the workspace files it writes.
 
-| Step | Cost | What it catches |
+## Pipeline order
+
+| Step | Cost | Catches |
 | --- | --- | --- |
-| `lint` | static, fast, no browser | markup and style the engine will not accept |
-| `validate` | runtime, in a browser | a check that fails while the page runs |
-| `inspect` | a sampled render over time | the rendered layout: a collapsed box, an overlap |
-| `snapshot` | frames at chosen midpoints | nothing by itself; the frames are for your eye |
-| `preview` | a local server | nothing by itself; it is for watching |
-| `render` | the whole encode | nothing; it produces the file |
+| `lint` | Static, fast, no browser | Markup/style the engine will not accept |
+| `validate` | Runtime, in a browser | Checks that fail while the page runs |
+| `inspect` | Sampled render over time | Rendered layout: collapsed box, overlap |
+| `snapshot` | Frames at chosen midpoints | Nothing by itself; frames for your eye |
+| `preview` | Local server | Nothing by itself; for watching |
+| `render` | Full encode | Nothing; produces the file |
 
-A layout defect escapes `lint` and `validate` entirely: a child collapsed to zero height is a valid
-document, so only `inspect`, or your own eye on a snapshot, finds it.
+A layout defect escapes `lint`/`validate` (a zero-height child is valid HTML); only `inspect`/snapshot or your eye finds it.
 
-## The exact surface
+## Exact surface
 
-    npx hyperframes lint [dir] [--verbose] [--json]
-    npx hyperframes validate [dir] [--json] [--timeout ms] [--no-contrast]
-    npx hyperframes inspect [dir] [--json] [--samples n] [--at t1,t2]
-    npx hyperframes snapshot
-    npx hyperframes preview [--port n]
-    npx hyperframes render [dir] [-o|--output file] [--fps 24|30|60] [--quality draft|standard|high] [--format webm] [--docker]
+```text
+npx hyperframes lint [dir] [--verbose] [--json]
+npx hyperframes validate [dir] [--json] [--timeout ms] [--no-contrast]
+npx hyperframes inspect [dir] [--json] [--samples n] [--at t1,t2]
+npx hyperframes snapshot
+npx hyperframes preview [--port n]
+npx hyperframes render [dir] [-o|--output file] [--fps 24|30|60] [--quality draft|standard|high] [--format webm] [--docker]
+```
 
 Pass only these; read `--json`.
 
-## What our engine runs today
+## What our render runs
 
-`video_compose` `render` with the configured engine runs `doctor`, writes the workspace, then runs
-`lint --json`, `validate --json`, `inspect --json` and `render --output <file> --fps <n> --quality
-<quality>`, each once, under its own bound, with the workspace as the working directory.
+`video_compose render` with `engine: hyperframes` runs `doctor`, writes the workspace, then runs `lint --json`, `validate --json`, `inspect --json` and `render --output <file> --fps <n> --quality <quality>` once each under its own bound, with the workspace as cwd. `inspect` clears only on an explicitly empty finding set; any finding stops the render. `snapshot` and `preview` are not run by our engine: never claim a snapshot was seen. A failure returns `step` and one fixed `sentence`.
 
-Rely on all four. `inspect` sees the layout, clears only on an explicitly empty finding set, and any
-finding stops the render, so a frame that reached you was inspected. `snapshot` and `preview` are the
-two steps it does not run: never claim a snapshot was seen. A failure comes back as a `step` and one
-fixed `sentence`.
+## Workspace written
 
-## The workspace our engine writes
+`materializeWorkspace` writes `index.html` (composition, byte for byte), `hyperframes.json`, `meta.json` (sorted keys), `package.json` (private, versioned), and `assets/` (copy of referenced files, digest-verified against `assets.json`). Nothing in these files carries a clock.
 
-`materializeWorkspace` writes four documents and one folder, in a stable key order and with no clock:
-`index.html` (the composition, byte for byte), `hyperframes.json`, `meta.json` (the metadata, keys
-sorted), `package.json` (private, versioned), and `assets/`, a copy of every file the timeline
-references. Each referenced file must already be in `assets.json`, verified against its digest.
+`hyperframes.json` is the engine's project manifest: it carries no version of ours — the pin is the `npx` package spec alone. `init --non-interactive --example <template> --resolution landscape|portrait|square|4k` writes the same frame-size bytes:
 
-`hyperframes.json` is the engine's project manifest, and it carries no version of ours: the pin is
-the `npx` package spec alone, so the file can never disagree with the engine that runs. The CLI's own
-`init --non-interactive --example <template> --resolution landscape|portrait|square|4k` writes the same
-bytes with that frame size:
-
-| Key in the manifest | What it holds |
+| Key | Holds |
 | --- | --- |
-| `$schema` | the address the engine validates the manifest against |
-| `registry` | where a block would be fetched from |
+| `$schema` | Schema address the engine validates against |
+| `registry` | Where a block would be fetched from |
 | `paths.blocks` | `compositions` |
 | `paths.components` | `compositions/components` |
 | `paths.assets` | `assets` |
 
-`blocks` holds the compositions, `components` the pieces they share, `assets` the media. A workspace
-of one composition fills only `assets`. `HYPERFRAMES_SKIP_SKILLS=1` in the environment opts out of the
-CLI installing its own skills: set it whenever the CLI runs.
+`blocks` holds compositions, `components` shared pieces, `assets` media. Set `HYPERFRAMES_SKIP_SKILLS=1` whenever the CLI runs so it does not install its own skills.

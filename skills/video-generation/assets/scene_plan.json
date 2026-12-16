@@ -3,22 +3,32 @@
     {
       "id": "shot-1",
       "kind": "image",
-      "file": "shot-01.png",
-      "duration": 3,
-      "motion": "zoom_in",
-      "transition_in": "cut",
+      "file": "image-01.png",
+      "duration": 3.25,
+      "motion": {
+        "type": "zoom_in",
+        "strength": 1.2
+      },
+      "transition_in": {
+        "type": "cut"
+      },
       "caption": "Most people never finish the first draft.",
-      "description": "medium close-up, a desk at night, one lamp, warm falloff, normal lens"
+      "description": "medium close-up, a desk at night, one lamp, warm falloff, normal lens, portrait crop"
     },
     {
       "id": "shot-2",
       "kind": "image",
-      "file": "shot-02.png",
-      "duration": 3,
-      "motion": "pan_right",
-      "transition_in": "crossfade",
+      "file": "image-02.png",
+      "duration": 3.25,
+      "motion": {
+        "type": "pan_right"
+      },
+      "transition_in": {
+        "type": "crossfade",
+        "duration": 0.5
+      },
       "caption": "This one is four words longer.",
-      "description": "overhead, a notebook and a pen, hard sunlight, high contrast, wide lens"
+      "description": "overhead, a notebook and a pen, hard sunlight, high contrast, wide lens, portrait crop"
     }
   ]
 }

@@ -1,13 +1,22 @@
 {
   "width": 1080,
-  "height": 1080,
+  "height": 1920,
   "fps": 30,
+  "captions_mode": "burn",
+  "caption_style": {
+    "fontSize": 56,
+    "fontName": "Arial",
+    "alignment": 2,
+    "marginL": 48,
+    "marginR": 48,
+    "marginV": 180
+  },
   "segments": [
     {
       "id": "shot-1",
       "kind": "image",
-      "file": "shot-01.png",
-      "duration": 3,
+      "file": "image-01.png",
+      "duration": 3.25,
       "motion": {
         "type": "zoom_in",
         "strength": 1.2
@@ -16,22 +25,29 @@
         {
           "text": "Most people never finish the first draft.",
           "start": 0.3,
-          "end": 2.6
+          "end": 2.8
         }
       ]
     },
     {
       "id": "shot-2",
       "kind": "image",
-      "file": "shot-02.png",
-      "duration": 3,
+      "file": "image-02.png",
+      "duration": 3.25,
       "transition_in": {
         "type": "crossfade",
         "duration": 0.5
       },
       "motion": {
         "type": "pan_right"
-      }
+      },
+      "caption": [
+        {
+          "text": "This one is four words longer.",
+          "start": 0.2,
+          "end": 2.9
+        }
+      ]
     }
   ],
   "audio": {

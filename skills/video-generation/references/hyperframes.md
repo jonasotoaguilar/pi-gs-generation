@@ -1,32 +1,24 @@
 # HyperFrames
 
-## When it beats a stock cut
+Read when: choosing the HyperFrames engine, handling its refusal/pin, or composing editable UI, charts, typography or presentation motion.
 
-Choose it when the piece needs what a cut cannot express: layers over one picture, type that moves,
-one layout held across several sources, a diagram drawn as markup. Everything else stays on `ffmpeg`.
+## When it beats a cut
 
-It is not a parameter: it is the `engine` section's option, set with `/video-generation`, and the
-render then requires `html`.
+Choose HyperFrames when the piece needs what a timeline cut cannot express: layers over one picture, moving type, one layout held across several sources, charts/diagrams drawn as markup, presentation-style scenes, live editable text. Everything else stays on `ffmpeg` ([compose-and-render.md](compose-and-render.md)).
 
-## The version is pinned
+It is not a call parameter: it is the `engine` section's option, set with `/video-generation`, and the render then requires `html` (a non-empty string). Captions and titles live in the HTML as text, not baked into pictures — the composition owns caption placement/contrast, and the timeline's captions must stay consistent with it (use sidecar/timeline captions for localization).
 
-`hyperframes@0.10.42`, reached as `npx --yes hyperframes@0.10.42 <step>` on Node 22 or later, with
-ffmpeg installed. An agent never types a version, never asks for `latest`, never names a package
-argument: the pin lives in the engine module, so a rerun reaches what the first run reached.
-## A refusal is final
+## Version pin and finality
 
-The tool hands back `step` and `sentence`; report both verbatim and stop. No fallback to `ffmpeg`, no
-rewrite to slip past a check, no retry of the same input, no second engine.
+- `hyperframes@0.10.42`, reached as `npx --yes hyperframes@0.10.42 <step>` on Node 22+ with ffmpeg installed. Never type a version, ask for `latest`, or name a package argument: the pin lives in the engine module.
+- A refusal is final: report `step` and `sentence` verbatim and stop. No fallback to `ffmpeg`, no rewrite to slip past a check, no retry of the same input, no second engine.
+- A layout defect can pass lint/validate (a collapsed box is valid HTML); inspect/snapshot or your eye must catch it. Never claim a snapshot/preview you did not run.
 
-## Where to read next
-
-One file, one need.
+## Read next (one need, one file)
 
 | Need | Load |
 | --- | --- |
-| Composition contract: root, clips, layout | `compose/hyperframes/composition.md` |
-| Motion, bans, blueprint | `compose/hyperframes/animation.md` |
-| Steps, flags, project files | `compose/hyperframes/cli.md` |
-| Palettes, type sizes, captions | `compose/hyperframes/design.md` |
-| Which of these four to open | `compose/hyperframes/index.md` |
-| Base engine: profiles, audio | `compose/ffmpeg.md` |
+| Composition contract: root, clips, layout, ids, media | [compose/hyperframes/composition.md](compose/hyperframes/composition.md) |
+| Motion, determinism bans, scene timing | [compose/hyperframes/animation.md](compose/hyperframes/animation.md) |
+| Steps, flags, project files, what render runs | [compose/hyperframes/cli.md](compose/hyperframes/cli.md) |
+| Palettes, type scale, captions, contrast | [compose/hyperframes/design.md](compose/hyperframes/design.md) |
