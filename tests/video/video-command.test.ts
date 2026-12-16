@@ -1260,6 +1260,91 @@ describe('the install action resolves the engine first', () => {
   });
 });
 
+describe('installing piper skips voices already installed', () => {
+  function installVoiceOnDisk(root, voice) {
+    const dir = path.join(root, 'voices', voice.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const record = { id: voice.id, label: voice.label, language: voice.language, licence: voice.licence, files: [] };
+    for (const file of voice.files) {
+      const body = Buffer.from(`installed ${file.name}`);
+      fs.writeFileSync(path.join(dir, file.name), body);
+      record.files.push({ name: file.name, kind: file.kind, bytes: body.length, sha256: 'a'.repeat(64), digestSource: file.digestSource });
+    }
+    fs.writeFileSync(path.join(dir, 'voice.json'), `${JSON.stringify(record, null, 2)}\n`);
+    return voice;
+  }
+
+  test('a partial install skips the present voice and confirms only the missing files', async () => {
+    const root = installingRoot();
+    const [present, ...missing] = piperCatalog.CATALOG.voices;
+    installVoiceOnDisk(root, present);
+    const voices = [];
+    const installer = createInstaller({
+      installRoot: root,
+      catalog: piperCatalog.CATALOG,
+      platform: 'linux-x64',
+      resolveEngine: async () => ({ kind: 'path', bin: 'piper', args: [] }),
+      installBinary: async () => { throw new Error('the binary must not be installed'); },
+      installVoice: async ({ voice }) => { voices.push(voice); return { kind: 'voice' }; },
+    });
+
+    const confirmation = await installer.confirmation('piper');
+    assert.equal(confirmation.mode, 'voices');
+    for (const file of present.files) {
+      assert.equal(confirmation.lines.some((line) => line.includes(file.name)), false, `${file.name} is already installed`);
+    }
+    for (const voice of missing) {
+      for (const file of voice.files) {
+        assert.ok(confirmation.lines.some((line) => line.includes(file.name)), `the confirmation names missing ${file.name}`);
+      }
+    }
+    await installer.install('piper', {});
+    assert.deepEqual(voices, missing.map((voice) => voice.id));
+  });
+
+  test('a second install with every catalog voice present downloads no voice and is already satisfied', async () => {
+    const root = installingRoot();
+    for (const voice of piperCatalog.CATALOG.voices) installVoiceOnDisk(root, voice);
+    const voices = [];
+    const installer = createInstaller({
+      installRoot: root,
+      catalog: piperCatalog.CATALOG,
+      platform: 'linux-x64',
+      resolveEngine: async () => ({ kind: 'path', bin: 'piper', args: [] }),
+      installBinary: async () => { throw new Error('the binary must not be installed'); },
+      installVoice: async ({ voice }) => { voices.push(voice); return { kind: 'voice' }; },
+    });
+
+    const confirmation = await installer.confirmation('piper');
+    assert.equal(confirmation.mode, 'voices');
+    assert.deepEqual(confirmation.lines, [], 'nothing is listed for download');
+    await installer.install('piper', {});
+    assert.deepEqual(voices, [], 'no voice is installed a second time');
+  });
+
+  test('an install_already refusal mid-loop is already satisfied and the remaining voices still install', async () => {
+    const root = installingRoot();
+    const voices = [];
+    const installer = createInstaller({
+      installRoot: root,
+      catalog: piperCatalog.CATALOG,
+      platform: 'linux-x64',
+      resolveEngine: async () => ({ kind: 'path', bin: 'piper', args: [] }),
+      installBinary: async () => {},
+      installVoice: async ({ voice }) => {
+        voices.push(voice);
+        if (voices.length === 1) {
+          const error = Object.assign(new Error('already'), { code: 'install_already' });
+          throw error;
+        }
+        return { kind: 'voice' };
+      },
+    });
+    await installer.install('piper', {});
+    assert.deepEqual(voices, piperCatalog.CATALOG.voices.map((voice) => voice.id));
+  });
+});
+
 // --- the engine install the command offers and runs ------------------------------------------
 
 // One engine detector whose answer flips once the install command ran, so the second resolution

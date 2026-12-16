@@ -56,8 +56,9 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+
+const shared = require('../shared/settings-document.ts');
 
 const NAMESPACE = 'imageGeneration';
 
@@ -89,7 +90,7 @@ const SETTING_KEYS = Object.freeze([
   ...STRING_KEYS,
 ]);
 
-const DOCUMENT_NAMES = Object.freeze(['global', 'project']);
+const { DOCUMENT_NAMES } = shared;
 
 const MESSAGES = Object.freeze({
   invalid_document: 'The image settings target must be `global` or `project`.',
@@ -177,14 +178,8 @@ function validateSetting(key, value) {
   return value;
 }
 
-function agentDirectory(env) {
-  const configured = env && typeof env.PI_CODING_AGENT_DIR === 'string' ? env.PI_CODING_AGENT_DIR.trim() : '';
-  return configured.length > 0 ? configured : path.join(os.homedir(), '.pi', 'agent');
-}
-
 function workingDirectory(ctx) {
-  const cwd = ctx && typeof ctx.cwd === 'string' ? ctx.cwd.trim() : '';
-  return cwd.length > 0 ? cwd : process.cwd();
+  return shared.workingDirectory(ctx);
 }
 
 function projectTrusted(ctx) {
@@ -210,9 +205,12 @@ interface ImageSettingsSeam {
 }
 
 function documentPath({ document = 'global', ctx, env }: ImageSettingsSeam = {}) {
-  if (!DOCUMENT_NAMES.includes(document)) throw new SettingsError('invalid_document');
-  if (document === 'global') return path.join(agentDirectory(env), 'settings.json');
-  return path.join(workingDirectory(ctx), '.pi', 'settings.json');
+  return shared.documentPath({
+    document,
+    ctx,
+    env,
+    invalidDocumentError: (code) => new SettingsError(code),
+  });
 }
 
 function readRawDocument(file, fsImpl) {

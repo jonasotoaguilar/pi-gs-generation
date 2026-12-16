@@ -6,21 +6,17 @@
 //   installRoot    <agentDir>/video/models              the installed local voice and its binary
 //
 // The project keeps what the person edits and ships; the agent dir keeps what is heavy and can be
-// fetched again. The agent dir is the one `image-generation` already uses: `PI_CODING_AGENT_DIR`,
-// else `~/.pi/agent`, read through the same `documentPath` rule so the two slices cannot disagree.
+// fetched again. The agent dir is the shared one `lib/shared/settings-document.ts` owns:
+// `PI_CODING_AGENT_DIR`, else `~/.pi/agent`, so both slices agree without requiring each other.
 
 const path = require('node:path');
 
 const { WorkspaceError } = require('./errors.ts');
-const { documentPath } = require('./settings.ts');
+const { agentDirectory } = require('../shared/settings-document.ts');
 
 const MESSAGES = Object.freeze({
   cwd_invalid: 'The video roots need the absolute directory of the open project.',
 });
-
-function agentDirectory(env: NodeJS.ProcessEnv | undefined): string {
-  return path.dirname(documentPath({ document: 'global', env }));
-}
 
 type VideoRoots = Readonly<{ workspaceRoot: string; cacheRoot: string; installRoot: string }>;
 

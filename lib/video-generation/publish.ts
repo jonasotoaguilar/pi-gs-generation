@@ -9,7 +9,7 @@
 //
 // The target table below is DATA and fixes only what this package can defend:
 //
-//   - the SHAPES it takes, among the four profiles `compose/profiles.ts` composes. Nothing is
+//   - the SHAPES it takes, among the five profiles `compose/profiles.ts` composes. Nothing is
 //     cropped, re-framed or letterboxed here, so a target whose shape the render does not already
 //     have is a SECOND production, never a package of this one.
 //   - whether captions are required. The requirement is recorded in `metadata.json`, because the
@@ -32,7 +32,7 @@
 // carry a second copy of a fact the timeline owns.
 //
 // Every refusal is ONE fixed sentence from `MESSAGES`. What a built sentence names is this module's own
-// vocabulary — a target id, one of the four shapes, the title bound, the cap of a profile — so nothing
+// vocabulary — a target id, one of the five shapes, the title bound, the cap of a profile — so nothing
 // a person typed and no path can appear in one. The files are written byte for byte the same for the
 // same artifacts: sorted JSON keys, no timestamp, no absolute path inside the metadata, and one copy of
 // the render.
@@ -42,6 +42,7 @@ const path = require('node:path');
 
 const { PROFILES, profileForSize } = require('./compose/profiles.ts');
 const { WorkspaceError } = require('./errors.ts');
+const { isLocale } = require('./locale.ts');
 
 // The folder of each package, inside the production: `<slug>/publish/<target>/`.
 const PUBLISH_DIR = 'publish';
@@ -54,18 +55,19 @@ const CHAPTERS_FILE = 'chapters.txt';
 // and a short clip is never blocked for lacking chapters it does not need.
 const CHAPTERS_FROM_SECONDS = 60;
 const THUMBNAIL_FILE = 'thumbnail.json';
+const SIDECAR_FILE = 'captions.srt';
 
 // ONE title bound for the whole table: a surface with its own title field states its own length, and
 // that is the number this package holds every target to, so one piece can go to several targets with
 // the same title. A platform that states less is the platform's to state, and the skill says so.
 const TITLE_LIMIT = 100;
 
-// The one sentence `thumbnail.json` carries: the artifact writes what the thumbnail should BE, and no
-// image tool exists in this package to draw it.
-const THUMBNAIL_NOTE = 'concept only: this package has no image tool, so the picture is made by hand from this description';
+// The one sentence `thumbnail.json` carries: the artifact writes what the thumbnail should BE, and
+// the package ships `image_generate` to draw it before importing the still into the production.
+const THUMBNAIL_NOTE = 'concept only: generate a thumbnail still with the image_generate tool from this description, then import it into the production';
 
 // The targets, in the order the skill names them. Each row fixes what this package can defend and
-// nothing else: the shapes among our four profiles, the two requirements, the title bound and, for
+// nothing else: the shapes among our five profiles, the two requirements, the title bound and, for
 // the cap, the profile itself (`capFor`).
 const TARGET_LIST = Object.freeze([
   Object.freeze({
@@ -98,7 +100,7 @@ const TARGET_LIST = Object.freeze([
   }),
   Object.freeze({
     id: 'linkedin',
-    shapes: Object.freeze(['16:9', '1:1']),
+    shapes: Object.freeze(['16:9', '1:1', '4:5']),
     captionsRequired: false,
     chaptersFrom: null,
     titleLimit: TITLE_LIMIT,
@@ -111,8 +113,43 @@ const TARGET_LIST = Object.freeze([
     titleLimit: TITLE_LIMIT,
   }),
   Object.freeze({
+    id: 'instagram',
+    shapes: Object.freeze(['9:16', '4:5', '1:1']),
+    captionsRequired: true,
+    chaptersFrom: null,
+    titleLimit: TITLE_LIMIT,
+  }),
+  Object.freeze({
+    id: 'facebook',
+    shapes: Object.freeze(['16:9', '1:1', '4:5', '9:16']),
+    captionsRequired: true,
+    chaptersFrom: null,
+    titleLimit: TITLE_LIMIT,
+  }),
+  Object.freeze({
+    id: 'x',
+    shapes: Object.freeze(['16:9', '1:1', '9:16']),
+    captionsRequired: false,
+    chaptersFrom: null,
+    titleLimit: TITLE_LIMIT,
+  }),
+  Object.freeze({
+    id: 'pinterest',
+    shapes: Object.freeze(['9:16', '4:5']),
+    captionsRequired: false,
+    chaptersFrom: null,
+    titleLimit: TITLE_LIMIT,
+  }),
+  Object.freeze({
+    id: 'web',
+    shapes: Object.freeze(['16:9', '9:16', '1:1']),
+    captionsRequired: false,
+    chaptersFrom: null,
+    titleLimit: TITLE_LIMIT,
+  }),
+  Object.freeze({
     id: 'generic',
-    shapes: Object.freeze(['16:9', '9:16', '1:1', '21:9']),
+    shapes: Object.freeze(['16:9', '9:16', '1:1', '4:5', '21:9']),
     captionsRequired: false,
     chaptersFrom: null,
     titleLimit: TITLE_LIMIT,
@@ -129,7 +166,7 @@ const MESSAGES = Object.freeze({
   no_publish: 'The publish artifact has not been written yet, so nothing was packaged.',
   no_timeline: 'The timeline artifact is not on disk, so the shape of the render cannot be read and nothing was packaged.',
   render_missing: 'The render artifact names no video file on disk, so nothing was packaged.',
-  shape_unknown: 'The timeline is not one of the four shapes this package composes, so nothing was packaged.',
+  shape_unknown: 'The timeline is not one of the five shapes this package composes, so nothing was packaged.',
   no_targets: 'The publish artifact names no target, and a package is written for at least one.',
   unknown_target: `The target must be one of ${TARGET_IDS.join(', ')}.`,
   write_failed: 'The package could not be written inside the production, so that target has no folder.',
@@ -218,6 +255,57 @@ function renderFileOf(render) {
   return { output, name };
 }
 
+// An optional file an artifact names (the caption sidecar): included only when it is a real file on
+// disk, so a render without a sidecar packages exactly what it did before.
+function existingFileOf(file) {
+  if (!isNonblankString(file)) return null;
+  let stats;
+  try {
+    stats = fs.statSync(file);
+  } catch {
+    return null;
+  }
+  return stats.isFile() ? path.resolve(file) : null;
+}
+
+// The localized renders a production holds, each found by its own `render.<lang>.json` artifact in
+// language order. They share the base render's visual master, so each target gets the localized file
+// and its sidecar beside the base `final.mp4`.
+function localizedRendersOf(workspace) {
+  let entries;
+  try {
+    entries = fs.readdirSync(workspace.dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const languages = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const match = /^render\.([^.]+)\.json$/.exec(entry.name);
+    if (match !== null && isLocale(match[1])) languages.push(match[1]);
+  }
+  languages.sort();
+  const renders = [];
+  for (const language of languages) {
+    let render;
+    try {
+      render = workspace.read(`render.${language}`);
+    } catch {
+      continue;
+    }
+    const output = existingFileOf(render.output);
+    if (output === null) continue;
+    renders.push({
+      language,
+      output,
+      videoName: `final.${language}.mp4`,
+      captions: existingFileOf(render.captions),
+      captionsName: `captions.${language}.srt`,
+    });
+  }
+  return renders;
+}
+
 // The optional facts of the artifact, honoured only in the shape they are declared in; anything else
 // is treated as absent rather than written out as something it is not.
 function tagsOf(publish) {
@@ -300,18 +388,33 @@ function writeText(file, text) {
 
 // One package: the render's own file copied byte for byte, then the metadata and, when the artifact
 // carries them, the three text files and the thumbnail concept.
-function writePackage({ dir, render, videoName, publish, target, aspect, profile }) {
+function writePackage({ dir, render, videoName, publish, target, aspect, profile, captions, localized }) {
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {
     refuse('write_failed', MESSAGES.write_failed);
   }
-  try {
-    fs.copyFileSync(render.output, path.join(dir, videoName));
-  } catch {
-    refuse('write_failed', MESSAGES.write_failed);
-  }
+  const copy = (source, name) => {
+    try {
+      fs.copyFileSync(source, path.join(dir, name));
+    } catch {
+      refuse('write_failed', MESSAGES.write_failed);
+    }
+  };
+  copy(render.output, videoName);
   const files = [videoName];
+  if (captions !== null) {
+    copy(captions, SIDECAR_FILE);
+    files.push(SIDECAR_FILE);
+  }
+  for (const entry of localized) {
+    copy(entry.output, entry.videoName);
+    files.push(entry.videoName);
+    if (entry.captions !== null) {
+      copy(entry.captions, entry.captionsName);
+      files.push(entry.captionsName);
+    }
+  }
   writeText(path.join(dir, METADATA_FILE), `${JSON.stringify(metadataOf({ target, aspect, profile, render, publish, videoName }), null, 2)}\n`);
   files.push(METADATA_FILE);
   writeText(path.join(dir, DESCRIPTION_FILE), linesOf([publish.description.trimEnd()]));
@@ -376,6 +479,8 @@ function publishPackage({ workspace }) {
 
   const renderFile = renderFileOf(render);
   checkTargets({ targets, aspect, render, publish });
+  const captions = existingFileOf(render.captions);
+  const localized = localizedRendersOf(workspace);
 
   const packages = targets.map((target) => writePackage({
     dir: path.join(workspace.dir, PUBLISH_DIR, target.id),
@@ -385,6 +490,8 @@ function publishPackage({ workspace }) {
     target,
     aspect,
     profile,
+    captions,
+    localized,
   }));
 
   return {

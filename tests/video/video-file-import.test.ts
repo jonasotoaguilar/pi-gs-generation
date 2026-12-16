@@ -191,10 +191,11 @@ describe('importing a file of the person\'s own', () => {
     assert.equal(asset.height, 32);
     assert.equal(asset.digest, digestOf(PNG_BYTES));
     assert.equal(asset.duration, undefined, 'a still states no duration');
-    assert.equal(asset.file, path.join(workspaceRoot, 'demo', 'assets', 'image-01.png'));
+    const assetsDir = path.join(workspaceRoot, 'demo', 'assets');
+    assert.equal(asset.file, 'image-01.png');
     assert.equal(asset.licence, undefined, 'no licence is claimed');
-    assert.ok(fs.lstatSync(asset.file).isFile(), 'the copy is a real file, never a link');
-    assert.deepEqual(fs.readFileSync(asset.file), PNG_BYTES);
+    assert.ok(fs.lstatSync(path.join(assetsDir, asset.file)).isFile(), 'the copy is a real file, never a link');
+    assert.deepEqual(fs.readFileSync(path.join(assetsDir, asset.file)), PNG_BYTES);
 
     const manifest = manifestOf(workspaceRoot);
     assert.equal(manifest.assets.length, 1);
@@ -229,7 +230,7 @@ describe('importing a file of the person\'s own', () => {
     assert.equal(asset.width, 1920);
     assert.equal(asset.height, 1080);
     assert.equal(asset.duration, 4.5);
-    assert.equal(asset.file, path.join(workspaceRoot, 'demo', 'assets', 'video-01.mp4'));
+    assert.equal(asset.file, 'video-01.mp4');
     assert.match(textOf(result), /- video-01 · video · 1920x1080 · 4.5 s/);
     assert.equal(manifestOf(workspaceRoot).assets[0].kind, 'video');
   });
@@ -269,7 +270,7 @@ describe('importing a file of the person\'s own', () => {
     const manifest = manifestOf(workspaceRoot);
     assert.deepEqual(manifest.assets.map((entry) => entry.id), ['image-01', 'image-02']);
     assert.equal(new Set(manifest.assets.map((entry) => entry.digest)).size, 1);
-    for (const entry of manifest.assets) assert.ok(fs.lstatSync(entry.file).isFile());
+    for (const entry of manifest.assets) assert.ok(fs.lstatSync(path.join(workspaceRoot, 'demo', 'assets', entry.file)).isFile());
   });
 
   test('follows a link to a regular file and copies the bytes, never the link', async () => {
@@ -528,5 +529,50 @@ describe('the fit of the imported picture against the production\'s frame', () =
     assert.equal(lines[0].includes(own), false, 'no directory of the person');
     assert.equal(lines[0].includes('my still.png'), false, 'nothing the person typed');
     assert.equal(text.includes(own), false);
+  });
+});
+
+
+describe('platform and target names map to their allowed shapes', () => {
+  const fitFor = async (platform, width, height) => {
+    const { file } = ownedFile('picture.png', PNG_BYTES);
+    const { tool } = makeTool({ stdout: stillProbe(width, height) });
+    await planOf(tool, platform);
+    const result = await call(tool, { operation: 'file_import', slug: 'demo', path: file });
+    assert.equal(result.isError, undefined, textOf(result));
+    return result;
+  };
+
+  test('a target name checks the picture against the shape it matches', async () => {
+    const landscape = await fitFor('youtube', 1920, 1080);
+    assert.equal(landscape.details.fit, 'fits');
+    assert.deepEqual(fitLinesOf(textOf(landscape)), ['  fit: fits the 1920x1080 frame']);
+
+    const portrait = await fitFor('tiktok', 1080, 1920);
+    assert.equal(portrait.details.fit, 'fits');
+    assert.deepEqual(fitLinesOf(textOf(portrait)), ['  fit: fits the 1080x1920 frame']);
+
+    const feed = await fitFor('instagram', 1080, 1350);
+    assert.equal(feed.details.fit, 'fits');
+    assert.deepEqual(fitLinesOf(textOf(feed)), ['  fit: fits the 1080x1350 frame']);
+
+    const igFeed = await fitFor('instagram-feed', 1080, 1080);
+    assert.equal(igFeed.details.fit, 'fits');
+    assert.deepEqual(fitLinesOf(textOf(igFeed)), ['  fit: fits the 1080x1080 frame']);
+  });
+
+  test('known aliases resolve and an unknown platform still answers not_checked', async () => {
+    for (const platform of ['youtube-shorts', 'reels', 'facebook', 'linkedin', 'x', 'pinterest', 'web', 'trailer', 'generic']) {
+      const result = await fitFor(platform, 1920, 1080);
+      assert.notEqual(result.details.fit, 'not_checked', platform);
+    }
+    const unknown = await fitFor('vimeo', 1920, 1080);
+    assert.equal(unknown.details.fit, 'not_checked');
+  });
+
+  test('a picture whose ratio is not allowed is measured against the nearest allowed frame', async () => {
+    const wide = await fitFor('tiktok', 1920, 1080);
+    assert.equal(wide.details.fit, 'padded');
+    assert.deepEqual(fitLinesOf(textOf(wide)), ['  fit: padded to the 1080x1920 frame, with no upscaling']);
   });
 });

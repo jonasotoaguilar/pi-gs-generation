@@ -256,6 +256,7 @@ describe('musicSearch answers Freesound candidates', () => {
           previewUrl: 'https://cdn.freesound.org/previews/4/4711_1234-hq.mp3',
           licence: 'CC0',
           licenceUrl: 'http://creativecommons.org/publicdomain/zero/1.0/',
+          licenceNote: 'Freesound API use is non-commercial; each sound carries its own licence.',
           attribution: null,
         },
       ],
@@ -539,6 +540,7 @@ function candidateOf(overrides = {}) {
     previewUrl: PREVIEW,
     licence: 'CC0',
     licenceUrl: 'http://creativecommons.org/publicdomain/zero/1.0/',
+    licenceNote: 'Freesound API use is non-commercial; each sound carries its own licence.',
     attribution: null,
     ...overrides,
   };
@@ -554,7 +556,7 @@ describe('musicFetch downloads one preview through the cache', () => {
     assert.equal(fetchImpl.calls.length, 1);
     assert.equal(fetchImpl.calls[0].url, PREVIEW, 'only the preview URL is fetched');
     assert.deepEqual(Object.keys(result).sort(), [
-      'attribution', 'author', 'digest', 'duration', 'kind', 'licence', 'licenceUrl', 'path', 'source',
+      'attribution', 'author', 'digest', 'duration', 'kind', 'licence', 'licenceNote', 'licenceUrl', 'path', 'source',
     ]);
     assert.equal(result.kind, 'audio');
     assert.equal(result.source, PREVIEW);

@@ -68,8 +68,11 @@ const path = require('node:path');
 
 const { MESSAGES, WorkspaceError } = require('./errors.ts');
 const { openWorkspace, validateSlug } = require('./workspace.ts');
-const { isSegmentFile, timelineDuration, validateTimeline } = require('./compose/timeline.ts');
+const { isSegmentFile, timelineCaptions, timelineDuration, validateTimeline } = require('./compose/timeline.ts');
 const { createRunner } = require('./runner.ts');
+const { profileForSize } = require('./compose/profiles.ts');
+const { toSrt } = require('./compose/subtitles.ts');
+const { isLocale } = require('./locale.ts');
 const { videoRoots } = require('./roots.ts');
 const { readVideoSettings, writeVideoSetting } = require('./settings.ts');
 const { preflight: resolvePreflight } = require('./resolve.ts');
@@ -81,7 +84,7 @@ const composeHyperframes = require('./compose/hyperframes.ts');
 const TOOL_NAME = 'video_compose';
 const TOOL_LABEL = 'Video compose';
 const OPERATIONS = Object.freeze(['probe', 'render']);
-const ACCEPTED_PARAMETERS = Object.freeze(['operation', 'slug', 'file', 'html', 'quality', 'noContrast']);
+const ACCEPTED_PARAMETERS = Object.freeze(['operation', 'slug', 'file', 'html', 'quality', 'noContrast', 'language']);
 // The render qualities are the ENGINE's own closed set, read from the engine module rather than
 // restated here: a second copy could accept a value the engine refuses, or drop one it takes.
 const RENDER_QUALITIES = Object.freeze([...composeHyperframes.QUALITIES]);
@@ -122,7 +125,13 @@ const COMPOSE_MESSAGES = Object.freeze({
   operation_unknown: 'video_compose takes `operation` as one of its two declarations: `probe` or `render`.',
   slug_required: 'video_compose needs `slug`: the one-segment name of the production it works in.',
   parameters_refused:
-    'video_compose takes only `operation`, `slug` and, for one operation, `file`, `html`, `quality` or `noContrast`; it has no engine, provider or option parameter, because the engine is the configured option.',
+    'video_compose takes only `operation`, `slug` and, for one operation, `file`, `html`, `quality`, `noContrast` or `language`; it has no engine, provider or option parameter, because the engine is the configured option.',
+  language_invalid:
+    'video_compose `render` takes `language` as a locale such as `es` or `pt-BR`.',
+  localized_timeline_missing:
+    'The timeline for that language has not been written yet.',
+  sidecar_write_failed:
+    'The caption sidecar could not be written, so nothing was recorded.',
   file_required: 'video_compose `probe` needs `file`: one file name inside the production assets or renders directory.',
   file_invalid: 'The file to probe must be one file name, with no directory separator and no surrounding whitespace.',
   file_missing: 'That file is not in the production assets or renders directory.',
@@ -180,7 +189,8 @@ function seconds(value) {
 }
 
 const DESCRIPTION = [
-  'Compose ONE production in the video workspace: `probe` reads the duration and the picture size of a file inside its `assets/` or `renders/` directory, and `render` turns its `timeline.json` into `renders/final.mp4` and `render.json`.',
+  'Compose ONE production in the video workspace: `probe` reads the duration and the picture size of a file inside its `assets/` or `renders/` directory, and `render` turns its `timeline.json` (or `timeline.<language>.json` when `language` is given) into `renders/final.mp4` (or `renders/final.<language>.mp4`) and `render.json` (or `render.<language>.json`).',
+  'Captions follow the timeline: `burn` burns them with ffmpeg, `sidecar` and `both` write `renders/final.srt` (or `final.<language>.srt`), `none` omits them, and HyperFrames never burns timeline captions; `render.json` records the mode, whether captions burned, and the sidecar path when written.',
   'There is no engine parameter: the render uses the engine this project configured in `/video-generation` — `ffmpeg`, which composes the timeline deterministically, or `hyperframes`, which renders a composition and does not guarantee the same bytes twice.',
   '`render` refuses before doing anything when the `engine` section or ffmpeg is not ready, naming the remedy; pass `html` only for a hyperframes render, and `quality` or `noContrast` only to change what that engine does by default.',
 ].join(' ');
@@ -191,6 +201,7 @@ const FILE_DESCRIPTION = 'For `probe`: one file name inside the production\'s `a
 const HTML_DESCRIPTION = 'For a `render` with the hyperframes engine: the composition HTML. ffmpeg takes none, because it composes the timeline itself.';
 const QUALITY_DESCRIPTION = 'For a `render` with the hyperframes engine: `draft`, `standard` or `high`. Omit it and the engine renders at `standard`.';
 const NO_CONTRAST_DESCRIPTION = 'For a `render` with the hyperframes engine: `true` skips the contrast check of `validate`. Omit it and the check runs.';
+const LANGUAGE_DESCRIPTION = 'For `render`: an optional locale such as `es` or `pt-BR`. When given, the render reads `timeline.<language>.json`, writes `renders/final.<language>.mp4` and records `render.<language>.json` instead of the base names.';
 
 const PARAMETERS = Object.freeze({
   type: 'object',
@@ -201,13 +212,14 @@ const PARAMETERS = Object.freeze({
     html: { type: 'string', optional: true, description: HTML_DESCRIPTION },
     quality: { type: 'string', enum: [...RENDER_QUALITIES], optional: true, description: QUALITY_DESCRIPTION },
     noContrast: { type: 'boolean', optional: true, description: NO_CONTRAST_DESCRIPTION },
+    language: { type: 'string', optional: true, description: LANGUAGE_DESCRIPTION },
   },
   required: ['operation', 'slug'],
   additionalProperties: false,
 });
 
 // What the request declares, before anything is opened: the operation, the slug, and the one
-// parameter that operation takes. A key outside the six is refused rather than dropped, because
+// parameter that operation takes. A key outside the accepted parameters is refused rather than dropped, because
 // an accepted `engine` would silently compose with another engine than the caller asked for, and the
 // two hyperframes options are checked against the engine's own closed sets instead of being passed
 // through to it.
@@ -227,7 +239,11 @@ function readRequest(params) {
   if (input.noContrast !== undefined && typeof input.noContrast !== 'boolean') {
     return { ok: false, message: COMPOSE_MESSAGES.no_contrast_invalid };
   }
+  if (input.language !== undefined && !isLocale(input.language)) {
+    return { ok: false, message: COMPOSE_MESSAGES.language_invalid };
+  }
   if (operation === 'probe') {
+    if (input.language !== undefined) return { ok: false, message: COMPOSE_MESSAGES.parameters_refused };
     if (input.file === undefined) return { ok: false, message: COMPOSE_MESSAGES.file_required };
     // ONE file name, measured by the same rule the timeline applies to a segment's `file`: no
     // separator of either kind, no `.`/`..`, no NUL and no surrounding whitespace.
@@ -244,6 +260,7 @@ function readRequest(params) {
     html: input.html,
     quality: input.quality,
     noContrast: input.noContrast,
+    language: input.language,
   };
 }
 
@@ -319,10 +336,10 @@ type AudioSpec = {
 function audioSpecFor({ audio, entryById, targetDuration }) {
   const spec: AudioSpec = {
     target_duration: targetDuration,
-    narration: audio.narration.map((clip) => ({ file: entryById(clip.asset).file, start: clip.start })),
+    narration: audio.narration.map((clip) => ({ file: assetFileOf(entryById(clip.asset)), start: clip.start })),
   };
   if (audio.music !== null) {
-    const music = { file: entryById(audio.music.asset).file };
+    const music = { file: assetFileOf(entryById(audio.music.asset)) };
     for (const key of ['volume', 'fade_in', 'fade_out', 'ducking']) {
       if (audio.music[key] !== undefined) music[key] = audio.music[key];
     }
@@ -444,12 +461,17 @@ function probeText(file, info) {
 // asset `id` — each one VERIFIED against its recorded digest before an engine sees it. An entry the
 // manifest does not list is refused instead of being looked for on disk, so a render can never pick
 // up a file nobody recorded.
+function assetFileOf(entry) {
+  return typeof entry.file === 'string' ? path.basename(entry.file) : entry.file;
+}
+
 function referencedAssets({ workspace, timeline, audio, assets }) {
   const byFile = new Map();
   const byId = new Map();
   for (const entry of assets) {
     if (!isObject(entry)) continue;
-    if (typeof entry.file === 'string' && !byFile.has(entry.file)) byFile.set(entry.file, entry);
+    const name = assetFileOf(entry);
+    if (typeof name === 'string' && !byFile.has(name)) byFile.set(name, entry);
     if (typeof entry.id === 'string' && !byId.has(entry.id)) byId.set(entry.id, entry);
   }
   const entryById = (id) => {
@@ -531,20 +553,36 @@ async function performRender({ request, seams }) {
     if (engine === 'hyperframes' && request.html === undefined) return failure(COMPOSE_MESSAGES.html_required);
 
     const workspace = openWorkspace({ root: seams.roots.workspaceRoot, slug: request.slug });
-    const timeline = validateTimeline(workspace.read('timeline'));
+    const timelineName = request.language === undefined ? 'timeline' : `timeline.${request.language}`;
+    if (request.language !== undefined && !workspace.exists(timelineName)) {
+      return failure(COMPOSE_MESSAGES.localized_timeline_missing);
+    }
+    const timeline = validateTimeline(workspace.read(timelineName));
+    // The timeline size decides the encoder profile before either engine is reached, for BOTH
+    // ffmpeg and HyperFrames: a size no profile declares is refused here instead of reaching one.
+    profileForSize(timeline.width, timeline.height);
     const audio = readTimelineAudio(timeline.audio);
     const manifest = workspace.read('assets');
     const assets = Array.isArray(manifest.assets) ? manifest.assets : [];
     const { referenced, entryById } = referencedAssets({ workspace, timeline, audio, assets });
 
     const duration = timelineDuration(timeline);
-    const output = path.join(workspace.rendersDir, FINAL_NAME);
+    const finalName = request.language === undefined ? FINAL_NAME : `final.${request.language}.mp4`;
+    const output = path.join(workspace.rendersDir, finalName);
     const requested = { duration, output };
+    const captionsMode = timeline.captions_mode === undefined ? 'burn' : timeline.captions_mode;
+    const captions = timelineCaptions(timeline);
+    const burnCaptions = (captionsMode === 'burn' || captionsMode === 'both') && captions.length > 0;
+    const wantSidecar = (captionsMode === 'sidecar' || captionsMode === 'both') && captions.length > 0;
+    const sidecarPath = path.join(
+      workspace.rendersDir,
+      request.language === undefined ? 'final.srt' : `final.${request.language}.srt`,
+    );
     workspace.ensure();
 
     let rendered;
     if (engine === 'ffmpeg') {
-      rendered = await ffmpegRender({ workspace, timeline, audio, requested, seams, created, entryById });
+      rendered = await ffmpegRender({ workspace, timeline, audio, requested, seams, created, entryById, burnCaptions });
     } else {
       rendered = await hyperframesRender({
         workspace,
@@ -563,8 +601,32 @@ async function performRender({ request, seams }) {
       if (rendered.failure !== undefined) return rendered.failure;
     }
 
-    workspace.write('render', { engine, output, duration: rendered.duration }, { replace: true });
-    return renderResult({ engine, output, duration: rendered.duration });
+    let sidecar = null;
+    if (wantSidecar) {
+      writeSidecar(sidecarPath, toSrt(captions));
+      sidecar = sidecarPath;
+    }
+    const captionsBurned = engine === 'ffmpeg' && burnCaptions;
+    const renderDocument: any = {
+      engine,
+      output,
+      duration: rendered.duration,
+      captions_mode: captionsMode,
+      captions_burned: captionsBurned,
+    };
+    if (request.language !== undefined) renderDocument.language = request.language;
+    if (sidecar !== null) renderDocument.captions = sidecar;
+    const renderName = request.language === undefined ? 'render' : `render.${request.language}`;
+    workspace.write(renderName, renderDocument, { replace: true });
+    return renderResult({
+      engine,
+      output,
+      duration: rendered.duration,
+      language: request.language,
+      captionsMode,
+      captionsBurned,
+      captions: sidecar,
+    });
   } catch (error) {
     return failure(refusalMessage(error, 'render'));
   } finally {
@@ -577,24 +639,25 @@ async function performRender({ request, seams }) {
 
 // The ffmpeg path: one silent cut, and — only when the timeline declares narration or music — the
 // mix and the mux that put the track beside it.
-async function ffmpegRender({ workspace, timeline, audio, requested, seams, created, entryById }) {
+async function ffmpegRender({ workspace, timeline, audio, requested, seams, created, entryById, burnCaptions }) {
   const silent = audio === null ? requested.output : scratchPath(workspace.rendersDir, 'silent', '.mp4');
-  const captions = scratchPath(workspace.rendersDir, 'captions', '.ass');
-  // The final file is never a scratch name: only the silent intermediate is pushed for removal, and
-  // the burn-in always is, because it exists to be read once by the encoder.
-  created.push(captions);
   if (silent !== requested.output) created.push(silent);
 
-  await seams.renderVideo({
+  let captions;
+  if (burnCaptions) {
+    captions = scratchPath(workspace.rendersDir, 'captions', '.ass');
+    // The burn-in is a scratch file written beside the cut it belongs to and released with it.
+    created.push(captions);
+  }
+  const videoInput: { timeline: any; assetsDir: any; output: any; run: any; probe: any; subtitlesFile?: any } = {
     timeline,
     assetsDir: workspace.assetsDir,
     output: silent,
-    // The burn-in is derived from the timeline, so it is written beside the cut it belongs to and
-    // released with it: `renders/` keeps the final file alone.
-    subtitlesFile: captions,
     run: seams.run,
     probe: seams.probeDuration,
-  });
+  };
+  if (captions !== undefined) videoInput.subtitlesFile = captions;
+  await seams.renderVideo(videoInput);
 
   if (audio !== null) {
     const track = scratchPath(workspace.rendersDir, 'track', '.wav');
@@ -630,7 +693,7 @@ async function hyperframesRender({ workspace, timeline, audio, referenced, reque
   const engineInput: { directory: any; html: any; files: any[]; assetsDir: any; output: any; fps: any; run: any; probe: any; quality?: any; noContrast?: any } = {
     directory,
     html,
-    files: referenced.map((entry) => ({ name: entry.file, from: entry.file })),
+    files: referenced.map((entry) => ({ name: assetFileOf(entry), from: assetFileOf(entry) })),
     assetsDir: workspace.assetsDir,
     output: target,
     fps: timeline.fps,
@@ -687,20 +750,46 @@ function engineFailure(step, sentence) {
   });
 }
 
-function renderResult({ engine, output, duration }) {
+function writeSidecar(file, text) {
+  try {
+    fs.writeFileSync(file, text, { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    throw new WorkspaceError('sidecar_write_failed', COMPOSE_MESSAGES.sidecar_write_failed);
+  }
+}
+
+function renderResult({ engine, output, duration, language, captionsMode, captionsBurned, captions }) {
   const determinism = DETERMINISM[engine];
+  const details: any = {
+    operation: 'render',
+    engine,
+    output,
+    duration,
+    determinism,
+    captions_mode: captionsMode,
+    captions_burned: captionsBurned,
+  };
+  if (language !== undefined) details.language = language;
+  if (captions !== null && captions !== undefined) details.captions = captions;
   return {
-    content: [{ type: 'text', text: renderText({ engine, output, duration, determinism }) }],
-    details: { operation: 'render', engine, output, duration, determinism },
+    content: [{
+      type: 'text',
+      text: renderText({ engine, output, duration, determinism, language, captionsMode, captionsBurned, captions }),
+    }],
+    details,
   };
 }
 
-function renderText({ engine, output, duration, determinism }) {
-  return [
+function renderText({ engine, output, duration, determinism, language, captionsMode, captionsBurned, captions }) {
+  const lines = [
     `video_compose · ${engine} · ${seconds(duration)} s`,
     `output: ${output}`,
     `determinism: ${determinism} — ${DETERMINISM_NOTE[engine]}`,
-  ].join('\n');
+    `captions: ${captionsMode} · ${captionsBurned ? 'burned' : 'not burned'}`,
+  ];
+  if (language !== undefined) lines.push(`language: ${language}`);
+  if (captions !== null && captions !== undefined) lines.push(`sidecar: ${captions}`);
+  return lines.join('\n');
 }
 
 // The fixed sentence a thrown refusal answers with. Anything that is not one of this slice's own

@@ -10,7 +10,7 @@
 //   writes NO provider: a queued factory write would land blind;
 // - exactly ONE `session_start` handler is this package's video login, proven by behaviour — every
 //   `session_start` handler is run, and only the one that writes a `video-*` id counts;
-// - it registers the five ids in catalog order, reads before each write, and on a second session
+// - it registers the six ids in catalog order, reads before each write, and on a second session
 //   only reads: an id already served is never written again;
 // - no registry, a registry without `getProvider` and a throwing lookup all leave nothing behind,
 //   and a foreign or composed entry keeps the object it had;
@@ -99,7 +99,7 @@ const starts = ({ hooks }) => hooks.filter(([name]) => name === 'session_start')
 
 // Run every `session_start` handler once, against the registry `context`, and report what they WROTE
 // into `writes` — the same array the host's `registerProvider` records into. A handler counts as
-// "this package's video login" only when it wrote one of the five ids, and as "the image login" only
+// "this package's video login" only when it wrote one of the six ids, and as "the image login" only
 // when it wrote the image id, so no source string and no count over all handlers can drift.
 function fireStarts(hooks, context, writes) {
   const videoHandlers = [];
@@ -132,7 +132,7 @@ test('the factory registers the picker and both tools, and writes no provider', 
   assert.equal(tools.has(IMAGE_TOOL), true, 'and the image tool is still registered');
 });
 
-test('exactly one session_start handler is the video login, and it registers the five ids once', async () => {
+test('exactly one session_start handler is the video login, and it registers the six ids once', async () => {
   const rec = recordingHost();
   const { hooks } = await load(LIB_DIR, rec.pi);
   assert.deepEqual(rec.writes, [], 'the factory wrote nothing before any session');
@@ -140,7 +140,7 @@ test('exactly one session_start handler is the video login, and it registers the
   const first = fireStarts(hooks, ctx, rec.writes);
   assert.equal(first.videoHandlers.length, 1, 'exactly one video login handler is attached');
   assert.deepEqual(first.written.filter((id) => VIDEO_PROVIDERS.includes(id)), VIDEO_PROVIDERS,
-    'and it registers the five ids in catalog order');
+    'and it registers the six ids in catalog order');
   // A registered id is served: the next session reads it and writes nothing again.
   const second = fireStarts(hooks, ctx, rec.writes);
   assert.deepEqual(second.videoHandlers, [], 'a repeated session writes no video id again');
@@ -228,6 +228,17 @@ test('the image surface still registers when the whole video slice is unloadable
   const fired = fireStarts(hooks, { modelRegistry: { getProvider: () => undefined } }, rec.writes);
   assert.equal(fired.imageHandlers.length, 1, 'the image login still registers once');
   assert.deepEqual(fired.written, [IMAGE_LOGIN], 'writing the image id and nothing else');
+});
+
+test('the video surface registers when the whole image slice is absent, including its settings and roots', async () => {
+  const rec = recordingHost();
+  const { commands, tools, hooks } = await load(libWithout({ omit: ['image-generation'] }), rec.pi);
+  assert.equal(commands.has(COMMAND), true, 'the video picker loads without the image slice');
+  assert.deepEqual([...tools.keys()].filter((name) => VIDEO_TOOLS.includes(name)).sort(), VIDEO_TOOLS,
+    'both video tools load without the image slice');
+  const fired = fireStarts(hooks, { modelRegistry: { getProvider: () => undefined } }, rec.writes);
+  assert.equal(fired.videoHandlers.length, 1, 'and the video login registers once');
+  assert.deepEqual(fired.written, VIDEO_PROVIDERS, 'writing the six video ids and nothing else');
 });
 
 test('the video surface still registers when the whole image slice is unloadable', async () => {

@@ -31,6 +31,9 @@ const { WorkspaceError } = require('../errors.ts');
 const SEGMENT_KINDS = Object.freeze(['image', 'video']);
 const MOTION_TYPES = Object.freeze(['none', 'zoom_in', 'zoom_out', 'pan_left', 'pan_right']);
 const TRANSITION_TYPES = Object.freeze(['cut', 'crossfade']);
+const CAPTION_MODES = Object.freeze(['burn', 'sidecar', 'both', 'none']);
+const DEFAULT_CAPTION_MODE = 'burn';
+const CAPTION_STYLE_FIELDS = Object.freeze(['fontSize', 'fontName', 'alignment', 'marginL', 'marginR', 'marginV']);
 
 // The zoom a motion applies when the segment does not state one, and the range it must stay in:
 // a `strength` of 1 is no motion, and past 2 the still is scaled until it is unusable.
@@ -140,6 +143,45 @@ function validateCaption(caption, at, segment) {
   });
 }
 
+function validateCaptionStyle(style) {
+  if (!isPlainObject(style)) throw invalidField('caption_style', 'an object');
+  for (const key of Object.keys(style)) {
+    if (!CAPTION_STYLE_FIELDS.includes(key)) {
+      throw invalidField(`caption_style.${key}`, `one of ${listOf(CAPTION_STYLE_FIELDS)}`);
+    }
+  }
+  if (holds(style, 'fontSize')) {
+    if (!isNumber(style.fontSize) || style.fontSize <= 0) {
+      throw invalidField('caption_style.fontSize', 'a number greater than zero');
+    }
+  }
+  if (holds(style, 'fontName')) {
+    if (!isNonblankString(style.fontName) || /[,\r\n]/.test(style.fontName)) {
+      throw invalidField('caption_style.fontName', 'a non-empty string without a comma or line break');
+    }
+  }
+  if (holds(style, 'alignment')) {
+    if (!isPositiveInteger(style.alignment) || style.alignment > 9) {
+      throw invalidField('caption_style.alignment', 'a whole number from 1 to 9');
+    }
+  }
+  for (const key of ['marginL', 'marginR', 'marginV']) {
+    if (!holds(style, key)) continue;
+    if (!isNumber(style[key]) || !Number.isInteger(style[key]) || style[key] < 0) {
+      throw invalidField(`caption_style.${key}`, 'a whole number greater than or equal to zero');
+    }
+  }
+}
+
+function validateCaptionsOptions(timeline) {
+  if (holds(timeline, 'captions_mode')) {
+    if (!CAPTION_MODES.includes(timeline.captions_mode)) {
+      throw invalidField('captions_mode', `one of ${listOf(CAPTION_MODES)}`);
+    }
+  }
+  if (holds(timeline, 'caption_style')) validateCaptionStyle(timeline.caption_style);
+}
+
 function validateSegment(segment, index, previous) {
   const at = `segments[${index}]`;
   if (!isPlainObject(segment)) throw invalidField(at, 'an object');
@@ -176,6 +218,7 @@ function validateTimeline(timeline) {
     if (!holds(timeline, key)) throw missingField(key);
     if (!isPositiveInteger(timeline[key])) throw invalidField(key, 'a positive integer');
   }
+  validateCaptionsOptions(timeline);
   timeline.segments.forEach((segment, index) => {
     validateSegment(segment, index, timeline.segments[index - 1]);
   });
@@ -218,6 +261,9 @@ function timelineCaptions(timeline) {
 }
 
 module.exports = {
+  CAPTION_MODES,
+  CAPTION_STYLE_FIELDS,
+  DEFAULT_CAPTION_MODE,
   DEFAULT_MOTION_STRENGTH,
   MOTION_TYPES,
   SEGMENT_KINDS,

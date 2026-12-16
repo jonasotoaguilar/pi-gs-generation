@@ -61,7 +61,7 @@ const FILE_INVALID = 'The file to probe must be one file name, with no directory
 const FILE_MISSING = 'That file is not in the production assets or renders directory.';
 const FILE_REQUIRED = 'video_compose `probe` needs `file`: one file name inside the production assets or renders directory.';
 const OPERATION_UNKNOWN = 'video_compose takes `operation` as one of its two declarations: `probe` or `render`.';
-const PARAMETERS_REFUSED = 'video_compose takes only `operation`, `slug` and, for one operation, `file`, `html`, `quality` or `noContrast`; it has no engine, provider or option parameter, because the engine is the configured option.';
+const PARAMETERS_REFUSED = 'video_compose takes only `operation`, `slug` and, for one operation, `file`, `html`, `quality`, `noContrast` or `language`; it has no engine, provider or option parameter, because the engine is the configured option.';
 const FFMPEG_REQUIRED = 'ffmpeg is not ready, and both engines encode and mux with it; install ffmpeg and configure it with /video-generation.';
 const PROBE_FAILED = 'The duration of that file could not be read with ffprobe.';
 const HTML_REQUIRED = 'The hyperframes engine renders a composition, and `html` carries none: pass the composition, or set the engine to ffmpeg with /video-generation.';
@@ -249,7 +249,7 @@ describe('the declared surface', () => {
   test('declares two operations and no engine, provider or option parameter', () => {
     const { tool } = makeTool();
     const schema = tool.parameters;
-    assert.deepEqual(Object.keys(schema.properties).sort(), ['file', 'html', 'noContrast', 'operation', 'quality', 'slug']);
+    assert.deepEqual(Object.keys(schema.properties).sort(), ['file', 'html', 'language', 'noContrast', 'operation', 'quality', 'slug']);
     for (const banned of ['engine', 'provider', 'option', 'model', 'resource', 'sections']) {
       assert.equal(
         Object.prototype.hasOwnProperty.call(schema.properties, banned),
@@ -425,7 +425,7 @@ describe('the configured engine', () => {
     assert.deepEqual(calls.probe, ['ffmpeg', 'ffmpeg'], 'the preflight and the ffmpeg requirement ask the same option');
     assert.equal(calls.probe.includes('hyperframes'), false, 'the walk stops at the first ready option, so npx is never reached');
     assert.deepEqual(calls.writeDefault, [{ document: 'global', key: 'engine', value: 'ffmpeg' }]);
-    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2 });
+    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2, captions_mode: 'burn', captions_burned: false });
   });
 
   test('takes the readiness probe of the sibling video_assets tool when that is what it is given', async () => {
@@ -437,7 +437,7 @@ describe('the configured engine', () => {
     answer(await call(tool, { operation: 'render', slug: SLUG }));
 
     assert.deepEqual(calls.probe, ['ffmpeg', 'ffmpeg'], 'the readiness probe answered the preflight and the ffmpeg check');
-    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2 });
+    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2, captions_mode: 'burn', captions_burned: false });
   });
 });
 
@@ -476,6 +476,8 @@ describe('render: the ffmpeg pipeline', () => {
       engine: 'ffmpeg',
       output: finalPath(workspaceRoot),
       duration: 2,
+      captions_mode: 'burn',
+      captions_burned: false,
     });
     assert.match(text, /video_compose · ffmpeg · 2 s/);
     assert.match(text, /determinism: guaranteed/);
@@ -491,7 +493,7 @@ describe('render: the ffmpeg pipeline', () => {
     assert.deepEqual(calls.mixAudio, []);
     assert.deepEqual(calls.muxAudio, []);
     assert.equal(calls.renderVideo[0].output, finalPath(workspaceRoot));
-    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2 });
+    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2, captions_mode: 'burn', captions_burned: false });
     assert.equal(fs.readFileSync(finalPath(workspaceRoot), 'utf8'), 'silent');
   });
 
@@ -502,7 +504,7 @@ describe('render: the ffmpeg pipeline', () => {
     answer(await call(tool, { operation: 'render', slug: SLUG }));
 
     assert.deepEqual(rendersOf(workspaceRoot), ['final.mp4'], 'the scratch cut, its captions and the track are gone');
-    for (const scratchName of [calls.renderVideo[0].output, calls.renderVideo[0].subtitlesFile, calls.mixAudio[0].output]) {
+    for (const scratchName of [calls.renderVideo[0].output, calls.mixAudio[0].output].filter((name) => typeof name === 'string')) {
       assert.equal(fs.existsSync(scratchName), false, `${scratchName} was removed`);
     }
   });
@@ -514,7 +516,7 @@ describe('render: the ffmpeg pipeline', () => {
 
     answer(await call(tool, { operation: 'render', slug: SLUG }));
 
-    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2 });
+    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2, captions_mode: 'burn', captions_burned: false });
   });
 
   test('reads every media duration with ffprobe when the pipeline asks it for one', async () => {
@@ -571,7 +573,7 @@ describe('render: the ffmpeg pipeline', () => {
     assert.equal(ffmpeg[1].includes('pcm_s24le'), true, 'the argv of compose/audio.ts accepted the mix spec');
     assert.equal(ffmpeg[2].at(-1), finalPath(workspaceRoot), 'the mux writes the final render');
     assert.equal(ffmpeg[2].includes('-c:v'), true, 'the mux copies the picture');
-    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2 });
+    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2, captions_mode: 'burn', captions_burned: false });
     assert.deepEqual(rendersOf(workspaceRoot), [], 'the fake runner wrote no file, and the scratch names are gone');
   });
 
@@ -661,7 +663,7 @@ describe('render: the HyperFrames engine', () => {
     assert.deepEqual(calls.mixAudio.length, 1);
     assert.equal(calls.mixAudio[0].audioSpec.target_duration, 2);
     assert.equal(calls.muxAudio[0].output, finalPath(workspaceRoot));
-    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'hyperframes', output: finalPath(workspaceRoot), duration: 2 });
+    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'hyperframes', output: finalPath(workspaceRoot), duration: 2, captions_mode: 'burn', captions_burned: false });
     assert.equal(result.details.determinism, DETERMINISM_NOT_GUARANTEED);
     assert.equal(result.details.engine, 'hyperframes');
     assert.match(text, /determinism: not guaranteed/);
@@ -818,6 +820,200 @@ describe('the timeline audio contract', () => {
     const { root, workspaceRoot, tool } = makeTool();
     production({ root });
     answer(await call(tool, { operation: 'render', slug: SLUG }));
-    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2 });
+    assert.deepEqual(renderArtifact(workspaceRoot), { engine: 'ffmpeg', output: finalPath(workspaceRoot), duration: 2, captions_mode: 'burn', captions_burned: false });
+  });
+});
+
+// --- localization --------------------------------------------------------------------------
+
+describe('render localization', () => {
+  const CAPTIONED = {
+    ...TIMELINE,
+    segments: [{
+      id: 'intro',
+      kind: 'image',
+      file: 'intro.png',
+      duration: 2,
+      caption: [{ text: 'Hola', start: 0, end: 1 }],
+    }],
+    captions_mode: 'both',
+  };
+
+  test('language reads timeline.<lang>.json and writes final.<lang>.mp4 and render.<lang>.json', async () => {
+    const { root, workspaceRoot, tool, calls } = makeTool();
+    const { workspace } = production({ root });
+    workspace.write('timeline.es', CAPTIONED);
+
+    const answerResult = await call(tool, { operation: 'render', slug: SLUG, language: 'es' });
+    const text = answer(answerResult);
+
+    const output = path.join(workspaceRoot, SLUG, 'renders', 'final.es.mp4');
+    assert.match(text, /language: es/);
+    assert.equal(answerResult.details.language, 'es');
+    assert.equal(answerResult.details.output, output);
+    assert.equal(calls.renderVideo[0].output, output, 'the localized render lands at final.<lang>.mp4');
+    assert.equal(typeof calls.renderVideo[0].subtitlesFile, 'string', 'both burns and writes a sidecar');
+    const sidecar = path.join(workspaceRoot, SLUG, 'renders', 'final.es.srt');
+    assert.equal(fs.readFileSync(sidecar, 'utf8'), '1\n00:00:00,000 --> 00:00:01,000\nHola\n');
+    const artifact = JSON.parse(fs.readFileSync(path.join(workspaceRoot, SLUG, 'render.es.json'), 'utf8'));
+    assert.deepEqual(artifact, {
+      engine: 'ffmpeg',
+      output,
+      duration: 2,
+      captions_mode: 'both',
+      captions_burned: true,
+      language: 'es',
+      captions: sidecar,
+    });
+    assert.equal(fs.existsSync(path.join(workspaceRoot, SLUG, 'render.json')), false, 'the base artifact is untouched');
+    assert.equal(fs.existsSync(finalPath(workspaceRoot)), false);
+  });
+
+  test('base and localized renders are independent over the same assets', async () => {
+    const { root, workspaceRoot, tool } = makeTool();
+    const { workspace } = production({ root });
+    workspace.write('timeline.es', CAPTIONED);
+
+    answer(await call(tool, { operation: 'render', slug: SLUG }));
+    answer(await call(tool, { operation: 'render', slug: SLUG, language: 'es' }));
+
+    assert.deepEqual(rendersOf(workspaceRoot), ['final.es.mp4', 'final.es.srt', 'final.mp4']);
+    assert.equal(fs.existsSync(path.join(workspaceRoot, SLUG, 'render.json')), true);
+    assert.equal(fs.existsSync(path.join(workspaceRoot, SLUG, 'render.es.json')), true);
+  });
+
+  test('a missing localized timeline is one fixed refusal, and an invalid language is refused before work', async () => {
+    const { root, tool, calls, sequence } = makeTool();
+    production({ root });
+    assert.equal(
+      refusal(await call(tool, { operation: 'render', slug: SLUG, language: 'fr' })),
+      'The timeline for that language has not been written yet.',
+    );
+    assert.equal(
+      refusal(await call(tool, { operation: 'render', slug: SLUG, language: 'not a locale' })),
+      'video_compose `render` takes `language` as a locale such as `es` or `pt-BR`.',
+    );
+    assert.deepEqual(sequence, []);
+    assert.equal(calls.run.length, 0);
+  });
+});
+
+// --- captions modes and the timeline size gate ----------------------------------------------
+
+describe('captions modes', () => {
+  const baseCaptions = {
+    segments: [{
+      id: 'intro',
+      kind: 'image',
+      file: 'intro.png',
+      duration: 2,
+      caption: [{ text: 'Hola', start: 0, end: 1 }],
+    }],
+    width: 1920,
+    height: 1080,
+    fps: 30,
+  };
+  const sidecarSrt = '1\n00:00:00,000 --> 00:00:01,000\nHola\n';
+
+  test('burn is the default: burns captions, writes no sidecar and records the facts', async () => {
+    const { root, workspaceRoot, tool, calls } = makeTool();
+    production({ root, timeline: baseCaptions });
+    const result = await call(tool, { operation: 'render', slug: SLUG });
+    answer(result);
+    assert.equal(typeof calls.renderVideo[0].subtitlesFile, 'string');
+    assert.deepEqual(rendersOf(workspaceRoot), ['final.mp4']);
+    assert.deepEqual(renderArtifact(workspaceRoot), {
+      engine: 'ffmpeg',
+      output: finalPath(workspaceRoot),
+      duration: 2,
+      captions_mode: 'burn',
+      captions_burned: true,
+    });
+    assert.equal(result.details.captions_burned, true);
+  });
+
+  test('sidecar writes the SRT only, keeps it after cleanup and never burns', async () => {
+    const { root, workspaceRoot, tool, calls } = makeTool();
+    production({ root, timeline: { ...baseCaptions, captions_mode: 'sidecar' } });
+    answer(await call(tool, { operation: 'render', slug: SLUG }));
+    assert.equal(calls.renderVideo[0].subtitlesFile, undefined);
+    assert.deepEqual(rendersOf(workspaceRoot), ['final.mp4', 'final.srt']);
+    const sidecar = path.join(workspaceRoot, SLUG, 'renders', 'final.srt');
+    assert.equal(fs.readFileSync(sidecar, 'utf8'), sidecarSrt);
+    assert.deepEqual(renderArtifact(workspaceRoot), {
+      engine: 'ffmpeg',
+      output: finalPath(workspaceRoot),
+      duration: 2,
+      captions_mode: 'sidecar',
+      captions_burned: false,
+      captions: sidecar,
+    });
+  });
+
+  test('both burns and writes the persistent sidecar', async () => {
+    const { root, workspaceRoot, tool, calls } = makeTool();
+    production({ root, timeline: { ...baseCaptions, captions_mode: 'both' } });
+    answer(await call(tool, { operation: 'render', slug: SLUG }));
+    assert.equal(typeof calls.renderVideo[0].subtitlesFile, 'string');
+    assert.deepEqual(rendersOf(workspaceRoot), ['final.mp4', 'final.srt']);
+    assert.equal(fs.readFileSync(path.join(workspaceRoot, SLUG, 'renders', 'final.srt'), 'utf8'), sidecarSrt);
+    assert.deepEqual(renderArtifact(workspaceRoot), {
+      engine: 'ffmpeg',
+      output: finalPath(workspaceRoot),
+      duration: 2,
+      captions_mode: 'both',
+      captions_burned: true,
+      captions: path.join(workspaceRoot, SLUG, 'renders', 'final.srt'),
+    });
+  });
+
+  test('none omits both burn and sidecar', async () => {
+    const { root, workspaceRoot, tool, calls } = makeTool();
+    production({ root, timeline: { ...baseCaptions, captions_mode: 'none' } });
+    answer(await call(tool, { operation: 'render', slug: SLUG }));
+    assert.equal(calls.renderVideo[0].subtitlesFile, undefined);
+    assert.deepEqual(rendersOf(workspaceRoot), ['final.mp4']);
+    assert.deepEqual(renderArtifact(workspaceRoot), {
+      engine: 'ffmpeg',
+      output: finalPath(workspaceRoot),
+      duration: 2,
+      captions_mode: 'none',
+      captions_burned: false,
+    });
+  });
+
+  test('HyperFrames never claims burned captions, while both still writes the sidecar truthfully', async () => {
+    const { root, workspaceRoot, tool } = makeTool({ settings: { engine: 'hyperframes' } });
+    production({ root, timeline: { ...baseCaptions, captions_mode: 'both' } });
+    const result = await call(tool, { operation: 'render', slug: SLUG, html: '<html>composed</html>' });
+    answer(result);
+    const sidecar = path.join(workspaceRoot, SLUG, 'renders', 'final.srt');
+    assert.equal(fs.readFileSync(sidecar, 'utf8'), sidecarSrt);
+    assert.equal(result.details.captions_burned, false);
+    assert.match(result.content[0].text, /captions: both · not burned/);
+    assert.deepEqual(renderArtifact(workspaceRoot), {
+      engine: 'hyperframes',
+      output: finalPath(workspaceRoot),
+      duration: 2,
+      captions_mode: 'both',
+      captions_burned: false,
+      captions: sidecar,
+    });
+  });
+
+  test('an unknown timeline size is refused before either engine runs, HyperFrames included', async () => {
+    for (const settings of [{ engine: 'ffmpeg' }, { engine: 'hyperframes' }]) {
+      const { root, tool, calls, sequence } = makeTool({ settings });
+      production({ root, timeline: { ...baseCaptions, width: 1280, height: 720 } });
+      const params: any = { operation: 'render', slug: SLUG };
+      if (settings.engine === 'hyperframes') params.html = '<html></html>';
+      assert.equal(
+        refusal(await call(tool, params)),
+        'The timeline size must be one of 1920x1080, 1080x1920, 1080x1080, 1080x1350, 2560x1080.',
+      );
+      assert.deepEqual(sequence, []);
+      assert.deepEqual(calls.renderHyperframes, []);
+      assert.deepEqual(calls.renderVideo, []);
+    }
   });
 });

@@ -178,23 +178,31 @@ function doctorRun(calls) {
 }
 
 describe('the offline probe', () => {
-  test('offline:true makes the doctor ask npx not to install, and no second argument is byte-identical', async () => {
+  test('the doctor is offline by default, and only offline:false opts into the online argv', async () => {
+    const defaultCalls = [];
+    const defaulted = createReadiness({ registry: registryWith([]), installRoot: '/x', run: doctorRun(defaultCalls) });
+    assert.equal(await defaulted.probe('hyperframes'), 'ready');
+    assert.deepEqual(
+      defaultCalls.find((call) => call.bin === 'npx').argv,
+      ['--no-install', '--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
+      '--no-install sits immediately after npx, so a read/preflight cannot download the package',
+    );
+
     const offlineCalls = [];
     const offline = createReadiness({ registry: registryWith([]), installRoot: '/x', run: doctorRun(offlineCalls) });
     assert.equal(await offline.probe('hyperframes', { offline: true }), 'ready');
     assert.deepEqual(
       offlineCalls.find((call) => call.bin === 'npx').argv,
       ['--no-install', '--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
-      '--no-install sits immediately after npx, so the panel cannot download the package',
     );
 
-    const plainCalls = [];
-    const plain = createReadiness({ registry: registryWith([]), installRoot: '/x', run: doctorRun(plainCalls) });
-    assert.equal(await plain.probe('hyperframes'), 'ready');
+    const onlineCalls = [];
+    const online = createReadiness({ registry: registryWith([]), installRoot: '/x', run: doctorRun(onlineCalls) });
+    assert.equal(await online.probe('hyperframes', { offline: false }), 'ready');
     assert.deepEqual(
-      plainCalls.find((call) => call.bin === 'npx').argv,
+      onlineCalls.find((call) => call.bin === 'npx').argv,
       ['--yes', 'hyperframes@0.10.42', 'doctor', '--json'],
-      'the shared path the tools use is unchanged, byte for byte',
+      'an explicit render may opt into the online doctor',
     );
   });
 
@@ -211,27 +219,27 @@ describe('the offline probe', () => {
     });
 
     const offlineDoctor = [];
-    const plainDoctor = [];
+    const onlineDoctor = [];
     for (const section of sectionIds) {
       for (const option of optionsOf(section)) {
         const withFlag = await make(offlineDoctor).probe(option.id, { offline: true });
-        const without = await make(plainDoctor).probe(option.id);
+        const without = await make(onlineDoctor).probe(option.id, { offline: false });
         assert.equal(withFlag, without, option.id);
         assert.ok(['ready', 'no key', 'not installed', 'unconfigured'].includes(withFlag), option.id);
       }
     }
 
-    // The flag reaches the doctor for the engine and nowhere else, and only when it was passed.
+    // The flag reaches the doctor for the engine and nowhere else.
     assert.ok(offlineDoctor.every((options) => options.offline === true));
-    assert.ok(plainDoctor.every((options) => options.offline === undefined));
+    assert.ok(onlineDoctor.every((options) => options.offline === undefined));
     assert.equal(offlineDoctor.length, 1, 'only the engine option asks the doctor at all');
   });
 
-  test('an option that is not a plain object reads as an online probe', async () => {
+  test('an option that is not a plain object reads as the offline default', async () => {
     const calls = [];
     const { probe } = createReadiness({ registry: registryWith([]), installRoot: '/x', run: doctorRun(calls) });
     assert.equal(await probe('hyperframes', null), 'ready');
-    assert.deepEqual(calls.find((call) => call.bin === 'npx').argv, ['--yes', 'hyperframes@0.10.42', 'doctor', '--json']);
+    assert.deepEqual(calls.find((call) => call.bin === 'npx').argv, ['--no-install', '--yes', 'hyperframes@0.10.42', 'doctor', '--json']);
   });
 });
 

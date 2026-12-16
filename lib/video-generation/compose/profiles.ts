@@ -61,6 +61,16 @@ const PROFILE_LIST: readonly Profile[] = [
     maxDurationSeconds: 60,
   },
   {
+    aspect: '4:5',
+    width: 1080,
+    height: 1350,
+    fps: 30,
+    codec: 'libx264',
+    pixFmt: 'yuv420p',
+    crf: 22,
+    maxDurationSeconds: null,
+  },
+  {
     aspect: '21:9',
     width: 2560,
     height: 1080,

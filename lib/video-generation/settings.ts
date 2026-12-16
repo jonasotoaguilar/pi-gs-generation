@@ -43,18 +43,19 @@
 //   writeVideoSetting({ document, key, value, ctx, env, fs })
 //
 // `fs` is a test seam; production callers omit it. The functions are synchronous and local: nothing
-// here opens a socket or starts a timer. The settings plumbing (paths, splice, atomic rename) is the
-// one `lib/image-generation/settings.ts` owns for its own namespace; that module exports
-// `documentPath` and `DOCUMENT_NAMES` but not its splice, so the splice below mirrors it exactly
-// with a different vocabulary, and the two namespaces stay independent documents keys.
+// here opens a socket or starts a timer. The shared document paths come from
+// `lib/shared/settings-document.ts`, so no video module requires the image slice; this module owns
+// its own namespace, validation, splice and atomic rename.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { WorkspaceError } = require('./errors.ts');
-const { DOCUMENT_NAMES, documentPath } = require('../image-generation/settings.ts');
+const shared = require('../shared/settings-document.ts');
 const { isOption, sectionIds } = require('./sections.ts');
+
+const { DOCUMENT_NAMES } = shared;
 
 const NAMESPACE = 'videoGeneration';
 const SETTING_KEYS = sectionIds;
@@ -93,8 +94,14 @@ function validateSetting(key, value) {
 }
 
 function workingDirectory(ctx) {
-  const cwd = ctx && typeof ctx.cwd === 'string' ? ctx.cwd.trim() : '';
-  return cwd.length > 0 ? cwd : process.cwd();
+  return shared.workingDirectory(ctx);
+}
+
+function documentPath(options = {}) {
+  return shared.documentPath({
+    ...options,
+    invalidDocumentError: (code) => new WorkspaceError(code, MESSAGES.invalid_document),
+  });
 }
 
 function projectTrusted(ctx) {

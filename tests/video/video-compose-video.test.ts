@@ -2,7 +2,7 @@
 // T5 (S5, S6 — video-generation): the deterministic ffmpeg core of a composed video.
 //
 // Contract under test:
-// - `compose/profiles.ts` declares the four platform shapes (16:9, 9:16, 1:1, 21:9) with the pixel
+// - `compose/profiles.ts` declares the five platform shapes (16:9, 9:16, 1:1, 4:5, 21:9) with the pixel
 //   size, frame rate, encoder, crf and the duration cap each one carries, frozen, and refuses a
 //   shape or a size it does not declare with one fixed sentence.
 // - `compose/timeline.ts` owns the SEGMENT contract — id, kind, one-file-name `file`, duration,
@@ -128,14 +128,15 @@ function cutTimeline() {
 }
 
 describe('the platform profiles', () => {
-  test('the four shapes are frozen and carry the encoder each one is rendered with', () => {
-    assert.deepEqual(profiles.PROFILE_ASPECTS, ['16:9', '9:16', '1:1', '21:9']);
+  test('the five shapes are frozen and carry the encoder each one is rendered with', () => {
+    assert.deepEqual(profiles.PROFILE_ASPECTS, ['16:9', '9:16', '1:1', '4:5', '21:9']);
     assert.deepEqual(
       profiles.PROFILE_ASPECTS.map((aspect) => [profiles.PROFILES[aspect].width, profiles.PROFILES[aspect].height]),
       [
         [1920, 1080],
         [1080, 1920],
         [1080, 1080],
+        [1080, 1350],
         [2560, 1080],
       ],
     );
@@ -152,7 +153,7 @@ describe('the platform profiles', () => {
     }
     assert.deepEqual(
       profiles.PROFILE_ASPECTS.map((aspect) => profiles.PROFILES[aspect].maxDurationSeconds),
-      [null, 180, 60, null],
+      [null, 180, 60, null, null],
       'a cap where the platform has one, null where none is declared',
     );
   });
@@ -160,10 +161,10 @@ describe('the platform profiles', () => {
   test('a shape is looked up by name or by the size a timeline declares', () => {
     assert.equal(profiles.profileFor('9:16'), profiles.PROFILES['9:16']);
     assert.equal(profiles.profileForSize(2560, 1080), profiles.PROFILES['21:9']);
-    refuses(() => profiles.profileFor('4:3'), 'The platform must be one of 16:9, 9:16, 1:1, 21:9.', 'profile_unknown');
+    refuses(() => profiles.profileFor('4:3'), 'The platform must be one of 16:9, 9:16, 1:1, 4:5, 21:9.', 'profile_unknown');
     refuses(
       () => profiles.profileForSize(1280, 720),
-      'The timeline size must be one of 1920x1080, 1080x1920, 1080x1080, 2560x1080.',
+      'The timeline size must be one of 1920x1080, 1080x1920, 1080x1080, 1080x1350, 2560x1080.',
       'profile_size_unknown',
     );
   });
@@ -251,6 +252,28 @@ describe('the segment contract', () => {
       refuses(() => withFile(file), invalid('segments[0].file', 'one file name inside the assets directory'), 'invalid_field');
     }
     assert.equal(timelineModule.isSegmentFile('intro.01.png'), true);
+  });
+
+  test('captions_mode and caption_style are optional and validated field by field', () => {
+    const base = {
+      segments: [{ id: 'a', kind: 'image', file: 'a.png', duration: 2, caption: [{ text: 'Hi', start: 0, end: 1 }] }],
+      width: 1920,
+      height: 1080,
+      fps: 30,
+    };
+    const good = { ...base, captions_mode: 'both', caption_style: { fontSize: 30, fontName: 'Inter', alignment: 8, marginL: 10, marginR: 20, marginV: 30 } };
+    assert.equal(timelineModule.validateTimeline(good), good);
+    const invalidField = (patch, field, expectation) =>
+      refuses(() => timelineModule.validateTimeline({ ...base, ...patch }), invalid(field, expectation), 'invalid_field');
+    invalidField({ captions_mode: 'always' }, 'captions_mode', 'one of `burn`, `sidecar`, `both`, `none`');
+    invalidField({ caption_style: 'big' }, 'caption_style', 'an object');
+    invalidField({ caption_style: { fontSize: 0 } }, 'caption_style.fontSize', 'a number greater than zero');
+    invalidField({ caption_style: { fontName: '' } }, 'caption_style.fontName', 'a non-empty string without a comma or line break');
+    invalidField({ caption_style: { alignment: 10 } }, 'caption_style.alignment', 'a whole number from 1 to 9');
+    invalidField({ caption_style: { marginL: -1 } }, 'caption_style.marginL', 'a whole number greater than or equal to zero');
+    invalidField({ caption_style: { marginR: 1.5 } }, 'caption_style.marginR', 'a whole number greater than or equal to zero');
+    invalidField({ caption_style: { marginV: '60' } }, 'caption_style.marginV', 'a whole number greater than or equal to zero');
+    invalidField({ caption_style: { colour: 'white' } }, 'caption_style.colour', 'one of `fontSize`, `fontName`, `alignment`, `marginL`, `marginR`, `marginV`');
   });
 
   test('a video starts where it says and an image has no in-point', () => {
@@ -639,7 +662,7 @@ describe('the ffmpeg argv of one cut', () => {
     refuses(() => video.buildArgv(cutTimeline(), { assetsDir }), 'The output must be a file path.', 'render_output_invalid');
     refuses(
       () => video.buildArgv({ ...cutTimeline(), width: 1280, height: 720 }, { assetsDir, output }),
-      'The timeline size must be one of 1920x1080, 1080x1920, 1080x1080, 2560x1080.',
+      'The timeline size must be one of 1920x1080, 1080x1920, 1080x1080, 1080x1350, 2560x1080.',
       'profile_size_unknown',
     );
     refuses(() => video.buildArgv(null, { assetsDir, output }), 'The timeline must be a JSON object.', 'not_object');
@@ -704,6 +727,45 @@ describe('rendering one cut', () => {
       subtitles.toAss([{ text: 'Intro', start: 0, end: 2 }], subtitles.DEFAULT_STYLE, { width: 1920, height: 1080 }),
       'the burn-in is written from the timeline captions, byte for byte',
     );
+  });
+
+  test('the ASS burn-in uses the timeline caption_style fields', async () => {
+    const { assetsDir, output } = withAssets();
+    const seam = recorder();
+    const timeline: any = cutTimeline();
+    timeline.caption_style = { fontSize: 30, fontName: 'Inter', alignment: 8, marginL: 10, marginR: 20, marginV: 30 };
+    const result = await video.renderVideo({ timeline, assetsDir, output, run: seam.run, probe: probeOf(30) });
+    const ass = fs.readFileSync(result.subtitlesFile, 'utf8');
+    assert.match(ass, /^Style: Default,Inter,30,/m);
+    assert.match(ass, /,8,10,20,30,1$/m);
+  });
+
+  test('sidecar and none modes do not burn captions and write no ASS file', async () => {
+    for (const mode of ['sidecar', 'none']) {
+      const { base, assetsDir, output } = withAssets();
+      const seam = recorder();
+      const timeline = { ...cutTimeline(), captions_mode: mode };
+      const result = await video.renderVideo({ timeline, assetsDir, output, run: seam.run, probe: probeOf(30) });
+      const argv = seam.calls[0].argv;
+      const graph = argv[argv.indexOf('-filter_complex') + 1];
+      assert.equal(graph.includes('ass=filename'), false, mode);
+      assert.equal(result.subtitlesFile, undefined, mode);
+      const renders = path.join(base, 'renders');
+      assert.equal(fs.readdirSync(renders).some((name) => name.endsWith('.ass')), false, mode);
+    }
+  });
+
+  test('burn and both modes burn captions', async () => {
+    for (const mode of ['burn', 'both']) {
+      const { assetsDir, output } = withAssets();
+      const seam = recorder();
+      const timeline = { ...cutTimeline(), captions_mode: mode };
+      const result = await video.renderVideo({ timeline, assetsDir, output, run: seam.run, probe: probeOf(30) });
+      const argv = seam.calls[0].argv;
+      const graph = argv[argv.indexOf('-filter_complex') + 1];
+      assert.equal(graph.includes('ass=filename'), true, mode);
+      assert.equal(typeof result.subtitlesFile, 'string', mode);
+    }
   });
 
   test('a caller-supplied subtitle path is NOT burned in when the timeline has no captions (real ffmpeg cannot open a file nobody wrote)', async () => {

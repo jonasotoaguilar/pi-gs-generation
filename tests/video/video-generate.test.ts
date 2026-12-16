@@ -200,14 +200,17 @@ const manifestOf = (workspaceRoot, slug = 'demo') => JSON.parse(
 );
 
 // A still already recorded in the production, the way `file_import` would have recorded one: the
-// manifest names its id, its kind and its file, and the id is what `from_asset` takes.
-function recordStill(workspaceRoot, { id = 'image-01', file = '/tmp/still.png', kind = 'image' } = {}) {
+// manifest names its id, its kind and the bare file name inside assets/, and the id is what
+// `from_asset` takes.
+function recordStill(workspaceRoot, { id = 'image-01', file = 'still.png', kind = 'image' } = {}) {
   const dir = path.join(workspaceRoot, 'demo');
-  fs.mkdirSync(dir, { recursive: true });
+  const assetsDir = path.join(dir, 'assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+  fs.writeFileSync(path.join(assetsDir, file), Buffer.from('still bytes'));
   fs.writeFileSync(path.join(dir, 'assets.json'), JSON.stringify({
     assets: [{ id, kind, file, digest: 'a'.repeat(64), source: 'supplied' }],
   }));
-  return file;
+  return path.join(assetsDir, file);
 }
 
 describe('the video_generate surface', () => {
@@ -527,8 +530,9 @@ describe('the generation call and its record', () => {
     const asset = manifest.assets[0];
     assert.equal(asset.id, 'video-01');
     assert.equal(asset.kind, 'video');
-    assert.equal(asset.file, path.join(workspaceRoot, 'demo', 'assets', 'video-01.mp4'));
-    assert.ok(fs.existsSync(asset.file), 'the clip is materialized into the production');
+    const assetsDir = path.join(workspaceRoot, 'demo', 'assets');
+    assert.equal(asset.file, 'video-01.mp4');
+    assert.ok(fs.existsSync(path.join(assetsDir, asset.file)), 'the clip is materialized into the production');
     assert.equal(asset.source, 'generated');
     assert.equal(asset.model, ENTRY);
     assert.equal(asset.bindingVersion, '0.15.0');
@@ -582,8 +586,8 @@ describe('the generation call and its record', () => {
     const manifest = manifestOf(workspaceRoot);
     assert.deepEqual(manifest.assets.map((asset) => asset.id), ['video-01', 'video-02']);
     assert.deepEqual(manifest.assets.map((asset) => asset.backend), ['metal', 'metal']);
-    assert.ok(fs.existsSync(manifest.assets[0].file));
-    assert.ok(fs.existsSync(manifest.assets[1].file));
+    assert.ok(fs.existsSync(path.join(workspaceRoot, 'demo', 'assets', manifest.assets[0].file)));
+    assert.ok(fs.existsSync(path.join(workspaceRoot, 'demo', 'assets', manifest.assets[1].file)));
   });
 
   test('passes the recorded still of a from_asset to the generation call', async () => {
@@ -594,7 +598,7 @@ describe('the generation call and its record', () => {
     assert.equal(bindingSeen.generated[0].initImagePath, still);
     const manifest = manifestOf(workspaceRoot);
     assert.deepEqual(manifest.assets.map((asset) => asset.id), ['image-01', 'video-02'], 'the still the production already had is kept');
-    assert.equal(manifest.assets[0].file, still);
+    assert.equal(manifest.assets[0].file, path.basename(still));
   });
 });
 

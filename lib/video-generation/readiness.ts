@@ -7,11 +7,10 @@
 // credential status, the files of the local voice, and `ffmpeg -version` / the HyperFrames doctor
 // through the injected runner. It never fetches, never installs and never writes.
 //
-// `offline: true` is the optional second argument of ONE caller: `/video-generation` probes the
-// `hyperframes` option while its panel opens, and a probe that may download the package would keep
-// that panel waiting on the network. The flag reaches `doctor({ run, offline: true })`, whose argv
-// then carries `--no-install`; every other branch, and every probe without the flag, is the path the
-// tools reach when they call `probe(optionId)` with no second argument.
+// A probe is OFFLINE BY DEFAULT: `doctor({ run, offline: true })` puts `--no-install` in the npx
+// argv, so a read/preflight/gate can never download or install the package while answering state.
+// Only an explicit `{ offline: false }` opts into the plain doctor argv for an explicit render or
+// install path.
 //
 // A pool entry of the `video` section (the local Wan models) is ready only when the
 // shared binding is installed at the pinned version, the graphics backend is usable and every
@@ -132,7 +131,7 @@ function createReadiness({
   }
 
   async function probe(optionId, options) {
-    const offline = options !== null && typeof options === 'object' && options.offline === true;
+    const online = options !== null && typeof options === 'object' && options.offline === false;
     const option = optionById(optionId);
     if (option === null) return 'unconfigured';
     if (option.alwaysReady === true) return 'ready';
@@ -170,9 +169,8 @@ function createReadiness({
     }
     if (option.id === 'hyperframes') {
       try {
-        // The one flag a probe can carry: the panel that opens before any answer arrives asks the
-        // doctor not to fetch the package. Without it the call is the one the tools make.
-        const report = await (offline ? doctor({ run, offline: true }) : doctor({ run }));
+        // Offline unless the caller explicitly opted into the online doctor for a render/install.
+        const report = await (online ? doctor({ run }) : doctor({ run, offline: true }));
         return report !== null && typeof report === 'object' && report.ok === true ? 'ready' : 'not installed';
       } catch {
         return 'not installed';
