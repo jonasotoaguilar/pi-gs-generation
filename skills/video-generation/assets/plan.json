@@ -1,5 +1,13 @@
 {
-  "title": "Square teaser",
-  "platform": "1:1",
-  "target_duration": 6
+  "title": "Three drafts teaser",
+  "platform": "9:16",
+  "shape": "9:16",
+  "target_duration": 6,
+  "duration_class": "short",
+  "languages": ["en-US"],
+  "style": "editorial desk, warm lamp, hard shadow",
+  "tone": "reflective, confident",
+  "audience": "writers revising a first draft",
+  "cta": "Save the line you keep.",
+  "captions": "burn"
 }
