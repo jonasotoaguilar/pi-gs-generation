@@ -1,6 +1,6 @@
 {
   "name": "pi-studio-generation",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Pi package for image and video generation: the /image-generation picker and the image_generate tool that uses the ChatGPT subscription login Pi already stores, and the /video-generation picker with the video_assets and video_compose tools that compose stills, stock pixels, narration and music with ffmpeg — plus the two skills that make the model reach for them. Needs Pi, plus that login for images and ffmpeg and ffprobe for video: no companion app, no extra service.",
   "keywords": [
     "pi-package",
