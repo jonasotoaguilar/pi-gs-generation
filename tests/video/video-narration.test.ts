@@ -798,7 +798,7 @@ describe('the azure provider', () => {
       [429, 'rate_limited', 'Azure is rate limiting requests (429); narrate again later.'],
       [500, 'server_error', 'Azure reported a server error (5xx); narrate again later.'],
       [503, 'server_error', 'Azure reported a server error (5xx); narrate again later.'],
-      [418, 'http_failed', 'Azure answered a status narration does not accept.'],
+      [418, 'http_failed', 'Azure answered HTTP 418, which narration does not accept.'],
     ];
     for (const [status, code, message] of cases) {
       const fetchImpl = fakeFetch(() => audioResponse(Buffer.from(''), { status }));

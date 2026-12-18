@@ -7,7 +7,7 @@ Read when: writing `timeline.json`, captions mode/style, rendering/probing, choo
 `timeline.json` (base) or `timeline.<lang>.json` (localized):
 
 - Required `width`, `height`, `fps` positive integers; `segments` non-empty. Size must match profile: `16:9` 1920x1080, `9:16` 1080x1920, `1:1` 1080x1080, `4:5` 1080x1350, `21:9` 2560x1080; fps 30. Keep `plan.shape`/`plan.platform` and timeline size equal.
-- Optional `captions_mode` (`burn|sidecar|both|none`, default `burn`), `caption_style` subset `fontSize|fontName|alignment|marginL|marginR|marginV`, `audio`.
+- Optional `captions_mode` (`burn|sidecar|both|none`, default `burn`; HyperFrames masters use `none` because captions live in the HTML — one owner only, see [captions-and-localization.md](captions-and-localization.md)), `caption_style` subset `fontSize|fontName|alignment|marginL|marginR|marginV`, `audio`.
 - Segment: `id` unique non-empty; `kind` `image|video`; `file` one name in `assets.json`; `duration` >0; `in_seconds` video only ≥0; `motion` `{type, strength?}` (`none|zoom_in|zoom_out|pan_left|pan_right`; strength >1 ≤2 default 1.15); `transition_in` `{type, duration?}` (`cut`: zero/omitted; `crossfade`: >0 ≤ both segments); `caption` `{text,start,end}` segment-local (`end > start`, `end ≤ duration`).
 - First segment omits `transition_in`. Crossfade overlaps prior segment and shortens picture: composed length = sum durations − sum crossfades. Caption times local; compose lifts to timeline clock.
 - `audio`: `narration` `{asset,start}` list; `music` `{asset,volume?,fade_in?,fade_out?,ducking?}`; `loudnorm_target`. `asset` must be an `assets.json` id; ranges in [audio-and-voice.md](audio-and-voice.md). Unlisted asset/digest mismatch refused.

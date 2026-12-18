@@ -28,6 +28,15 @@ Verify live platform UI and place captions in the safe area ([platforms-and-spec
 - Presets: 16:9/21:9 `{"fontSize":48,"fontName":"Arial","alignment":2,"marginL":40,"marginR":40,"marginV":60}`; 9:16 `{"fontSize":56,"fontName":"Arial","alignment":2,"marginL":48,"marginR":48,"marginV":180}`; 1:1/4:5 `{"fontSize":50,"fontName":"Arial","alignment":2,"marginL":48,"marginR":48,"marginV":140}`.
 - Caption times are segment-local; compose lifts them to timeline clock. Caption past segment duration or unlisted file/asset is refused.
 
+## One caption owner (no doubled captions)
+
+A caption exists in exactly one place per master; the same words in two places are a defect.
+
+- **HyperFrames master (captions in HTML):** the composition HTML draws the captions as text. Set `captions_mode: "none"` and leave segment `caption` arrays empty. An SRT sidecar next to a master that already draws the captions is auto-loaded by players (VLC and others) and overlays them on top: doubled captions.
+- **Localization with HyperFrames:** keep the master as above; a localized `timeline.<lang>.json` that intentionally ships sidecar subtitles must not also render the same caption text in its HTML (`captions_mode: "sidecar"` with captions only in the timeline is allowed for that variant).
+- **ffmpeg master:** the timeline `caption` arrays are the single source: `burn` (picture only), `sidecar` (SRT only) or `both` (picture + SRT, intentional). Never repeat the same text in an HTML overlay.
+- **Check:** open the render without any `.srt` beside it; if captions are already visible, no SRT with the same words should ship next to that master.
+
 ## Multi-language workflow (same visual master)
 
 1. **Plan:** `languages` array of locale strings, e.g. `["en-US","es"]`, primary first.

@@ -202,7 +202,7 @@ const PROVIDER_MESSAGES = Object.freeze({
   forbidden: (label) => `${label} refused the request (403); check the account and its key with /login.`,
   rate_limited: (label) => `${label} is rate limiting requests (429); narrate again later.`,
   server_error: (label) => `${label} reported a server error (5xx); narrate again later.`,
-  http_failed: (label) => `${label} answered a status narration does not accept.`,
+  http_failed: (label, status) => `${label} answered HTTP ${status}, which narration does not accept.`,
   body_too_large: (label) => `${label} answered more bytes than narration accepts, so nothing was kept.`,
   body_invalid: (label) => `${label} answered no audio bytes, so nothing was kept.`,
   response_invalid: (label) => `${label} answered something narration does not read as audio.`,
@@ -212,8 +212,8 @@ function refuse(code) {
   return new WorkspaceError(code, MESSAGES[code]);
 }
 
-function providerRefusal(code, label) {
-  return new WorkspaceError(code, PROVIDER_MESSAGES[code](label));
+function providerRefusal(code, label, status?) {
+  return new WorkspaceError(code, PROVIDER_MESSAGES[code](label, status));
 }
 
 function isObject(value) {
@@ -642,7 +642,7 @@ function statusRefusal(status, label) {
   if (status === 403) return providerRefusal('forbidden', label);
   if (status === 429) return providerRefusal('rate_limited', label);
   if (status >= 500) return providerRefusal('server_error', label);
-  return providerRefusal('http_failed', label);
+  return providerRefusal('http_failed', label, status);
 }
 
 function discard(response) {

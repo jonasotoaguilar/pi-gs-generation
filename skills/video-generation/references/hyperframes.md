@@ -6,7 +6,7 @@ Read when: choosing the HyperFrames engine, handling its refusal/pin, or composi
 
 Choose HyperFrames when the piece needs what a timeline cut cannot express: layers over one picture, moving type, one layout held across several sources, charts/diagrams drawn as markup, presentation-style scenes, live editable text. Everything else stays on `ffmpeg` ([compose-and-render.md](compose-and-render.md)).
 
-It is not a call parameter: it is the `engine` section's option, set with `/video-generation`, and the render then requires `html` (a non-empty string). Captions and titles live in the HTML as text, not baked into pictures — the composition owns caption placement/contrast, and the timeline's captions must stay consistent with it (use sidecar/timeline captions for localization).
+It is not a call parameter: it is the `engine` section's option, set with `/video-generation`, and the render then requires `html` (a non-empty string). Captions and titles live in the HTML as text, not baked into pictures — the composition owns caption placement/contrast; the master sets `captions_mode: "none"` and leaves timeline `caption` arrays empty so no sidecar duplicates the captions on screen ([captions-and-localization.md](captions-and-localization.md)). The HTML must load GSAP itself (inline; remote scripts are refused and only timeline-referenced assets are copied); `data-composition-id` lives only on the root; bundled fonts, `fromTo` and the lint fixes are in [compose/hyperframes/composition.md](compose/hyperframes/composition.md).
 
 ## Version pin and finality
 

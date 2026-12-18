@@ -159,11 +159,11 @@ const DEFAULT_GRAPH = [
   '[0:a]aresample=osr=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=0:all=1[narr0]',
   '[1:a]aresample=osr=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=1500:all=1[narr1]',
   '[narr0][narr1]amix=inputs=2:normalize=0:dropout_transition=0[bus]',
-  '[bus]apad=whole_dur=12.55,atrim=end_sample=600000,asetpts=N/SR/TB[narration]',
+  '[bus]apad=whole_dur=12.55,atrim=end_sample=600000,asetpts=N/SR/TB,asplit=2[narration][duckkey]',
   '[2:a]aresample=osr=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,'
     + 'atrim=end_sample=600000,asetpts=N/SR/TB,volume=-18dB,'
     + 'afade=t=in:st=0:d=1,afade=t=out:st=11.5:d=1[music]',
-  '[music][narration]sidechaincompress=threshold=0.020620:ratio=8:attack=200:release=500:makeup=1[ducked]',
+  '[music][duckkey]sidechaincompress=threshold=0.020620:ratio=8:attack=200:release=500:makeup=1[ducked]',
   '[ducked][narration]amix=inputs=2:normalize=0:dropout_transition=0[mixed]',
   '[mixed]loudnorm=I=-14:TP=-1.5,aresample=osr=48000,apad=whole_dur=12.55,'
     + 'atrim=end_sample=600000,asetpts=N/SR/TB[aout]',
@@ -269,9 +269,11 @@ describe('the mix argument vector', () => {
       graph2.includes('sidechaincompress=threshold=0.045409:ratio=8:attack=150:release=300:makeup=1'),
       true,
     );
-    // Ducking is keyed by the narration bus itself, never by a second copy of it.
-    assert.equal(graph2.includes('[music][narration]sidechaincompress='), true);
+    // The narration bus is split once: one copy feeds the final mix, the other keys the duck.
+    assert.equal(graph2.includes(',asplit=2[narration][duckkey]'), true);
+    assert.equal(graph2.includes('[music][duckkey]sidechaincompress='), true);
     assert.equal(graph2.includes('sidechaincompress=level_sc='), false);
+    assert.equal(graph2.includes('[ducked][narration]amix='), true);
   });
 
   test('a mix that mixes no dialogue leaves the track unducked', () => {
@@ -678,5 +680,52 @@ describe('the real ffmpeg', () => {
     assert.equal(fs.existsSync(first), true);
     assert.equal(sha256File(first), sha256File(second));
     assert.equal(await realProbe()(first), 6);
+  });
+
+  test('every narration clip stays audible over a ducked music bed', {
+    skip: FFMPEG === null || FFPROBE === null ? 'requires ffmpeg and ffprobe on PATH' : false,
+  }, async () => {
+    const assetsDir = scratchDir();
+    const outputDir = scratchDir();
+    sineWav(path.join(assetsDir, 'scene-1.wav'), 2, 220);
+    sineWav(path.join(assetsDir, 'scene-2.wav'), 2, 330);
+    sineWav(path.join(assetsDir, 'scene-3.wav'), 2, 440);
+    sineWav(path.join(assetsDir, 'theme.wav'), 3, 150, 0.2);
+
+    const audioSpec = {
+      narration: [
+        { file: 'scene-1.wav', start: 0 },
+        { file: 'scene-2.wav', start: 2.5 },
+        { file: 'scene-3.wav', start: 5 },
+      ],
+      music: { file: 'theme.wav', volume: -26, fade_in: 0.5, fade_out: 0.5, ducking: { duck_db: 14 } },
+      target_duration: 8,
+    };
+    const output = path.join(outputDir, 'mix.wav');
+    await mixAudio({ audioSpec, assetsDir, output, run: realRun() });
+
+    const meanVolume = (start, end) => new Promise<number>((resolve, reject) => {
+      execFile('ffmpeg', [
+        '-hide_banner', '-ss', String(start), '-to', String(end), '-i', output,
+        '-af', 'volumedetect', '-f', 'null', '-',
+      ], { timeout: 120_000, encoding: 'utf8', windowsHide: true }, (error, _stdout, stderr) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        const match = /mean_volume:\s*(-?[\d.]+) dB/.exec(String(stderr));
+        if (match === null) {
+          reject(new Error('volumedetect printed no mean_volume'));
+          return;
+        }
+        resolve(Number(match[1]));
+      });
+    });
+
+    // One window per narration clip, in the middle of each clip's own sounding span.
+    for (const window of [[0.5, 1.8], [3.0, 4.3], [5.5, 6.8]]) {
+      const level = await meanVolume(window[0], window[1]);
+      assert.equal(level > -30, true, `window ${window[0]}-${window[1]}s was ${level} dB: narration missing`);
+    }
   });
 });
