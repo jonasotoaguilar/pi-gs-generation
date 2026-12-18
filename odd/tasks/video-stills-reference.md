@@ -42,10 +42,10 @@ S5. Tests cover the gate change and the full suite, typecheck and build stay gre
 
 | ID | What | Specs | Commit |
 | --- | --- | --- | --- |
-| T1 | New video stills reference | S1 | none |
-| T2 | Gate accepts the video stills reference for image_generate + tests | S3 | none |
-| T3 | Skill pointers + coverage-gap reference fixes | S2, S4 | none |
-| T4 | Verification and budget re-measure | S5 | none |
+| T1 | New video stills reference (`stills-generation.md`) | S1 | `85d648a` |
+| T2 | Gate accepts the video stills reference for image_generate + tests | S3 | `85d648a` |
+| T3 | Skill pointers + coverage-gap reference fixes (Wan flow/prompt, music_search, Piper, stock licences, TTS detail, stills knobs) | S2, S4 | `ba6fd8f` + this commit |
+| T4 | Verification: npm test 1615/1615 (263 suites), typecheck clean, build 73 files; SKILL.md 3,893 B / 985 tok | S5 | this commit |
 
 ## Log
 

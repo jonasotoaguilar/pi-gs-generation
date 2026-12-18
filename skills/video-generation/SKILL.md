@@ -10,7 +10,7 @@ metadata:
 ## Activation Contract
 
 - Video only (not stills → image-generation); read first; CODEMODE tools.video_assets/tools.video_compose; stills for video: [references/stills-generation.md](references/stills-generation.md) → tools.image_generate (codemode); standalone raster: skills/image-generation/SKILL.md.
-- Picker: video Pexels/Pixabay/Wan; tts Piper/Azure/ElevenLabs/Google; music Freesound/synth; engine ffmpeg/HyperFrames; /video-generation (d default, u session); no option param.
+- Picker: video Pexels/Pixabay/Wikimedia/NASA/Archive/Wan; tts Piper/Azure/ElevenLabs/Google; music Freesound/synth; engine ffmpeg/HyperFrames; /video-generation (d default, u session); no option param.
 
 ## Hard Rules
 

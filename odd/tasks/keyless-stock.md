@@ -52,10 +52,10 @@ S4. Tests cover the three catalogs (payload parsing, licence filtering, renditio
 
 | ID | What | Specs | Commit |
 | --- | --- | --- | --- |
-| T1 | Verify candidate keyless sources online (web_search/fetch_content) | S2 | none |
-| T2 | Catalog `keyless` kind + providers in stock.ts + real video extension | S1–S3 | none |
-| T3 | Tests for keyless providers + update pinned option lists | S4 | none |
-| T4 | Skill docs (keyless stock, Wan/stock/TTS gaps) + verification | S4 | none |
+| T1 | Verify candidate keyless sources online (web_search/fetch_content): Wikimedia, NASA, Archive live APIs confirmed; Mixkit/NOAA/Dareful/ESA/JAXA/NARA/LOC/Openverse/Coverr rejected or unverified | S2 | evidence in this commit |
+| T2 | Catalog `keyless` kind + providers in stock.ts + real video extension | S1–S3 | `ba6fd8f` |
+| T3 | Tests for keyless providers + update pinned option lists | S4 | `ba6fd8f` |
+| T4 | Skill docs (keyless stock, Wan/stock/TTS gaps) + verification: npm test 1615/1615, typecheck clean, build 73 files | S4 | `ba6fd8f` + this commit |
 
 ## Log
 
