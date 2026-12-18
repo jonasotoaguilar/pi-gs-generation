@@ -67,7 +67,7 @@ Universal: one shot/continuous move per clip; one subject action + ≤1 backgrou
 | --- | --- |
 | Sora / Veo | Natural-language paragraph; light/framing/angle/color tags then plain sentences; explicit dialogue/audio/shot count when supported; refs as first-frame/style/character/composition; avoid long negative lists; verify current docs |
 | Kling / Seedance | Short structured prompt: subject + action + setting + camera + light; strong image-to-video/first-frame; one action + one camera move; audio usually post unless supported |
-| Wan local | 80–150 words (target, unconfirmed) in five slots: subject → slow motion (one verb) → scene/light → spatial relation → camera; one background movement; no text/audio/multi-face; 5B accepts `from_asset`, 1.3B text-only; one generation ≈5 s |
+| Wan local | 80–150 words (target, unconfirmed) in four slots: subject → one slow action in frame → scene/light → spatial relation; one background movement; no camera instruction (the tool prompt never takes one; camera moves live in timeline/HTML motion); no text/audio/multi-face; 5B accepts `from_asset`, 1.3B text-only; one generation ≈5 s |
 
 - **Reference roles:** first frame (image-to-video/`from_asset`), style/grade, character identity, setting/product, composition/key-art, last frame where supported; use only supported roles; never feed a real product screenshot expecting exact text (composite/import).
 - **Continuity bible:** 3–6 visible attributes per recurring person/place/product (clothing, hair, mark, material, palette), verbatim every prompt; repeat lens/light/grade words; lock size/aspect; one approved hero ref. Pronouns/names/"same character" carry nothing.

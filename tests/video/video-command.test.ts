@@ -864,7 +864,7 @@ const VULKAN_REFUSAL = 'Vulkan is not ready on this AMD GPU: the Vulkan loader a
 async function openWanRow(host) {
   const opened = await openPicker(host);
   opened.component.handleInput(ENTER);
-  for (let step = 0; step < 4; step += 1) opened.component.handleInput(DOWN);
+  for (let step = 0; step < 7; step += 1) opened.component.handleInput(DOWN);
   return opened;
 }
 
@@ -1786,7 +1786,7 @@ describe('the panel opens before any answer arrives', () => {
     await settle();
     assert.deepEqual(
       asked,
-      ['pexels', 'pixabay', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
+      ['pexels', 'pixabay', 'wikimedia', 'nasa', 'archive', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
         'piper', 'azure', 'elevenlabs', 'google', 'freesound', 'ffmpeg', 'hyperframes'],
       'every option is asked at once, before the first one answers',
     );
@@ -2160,7 +2160,7 @@ describe('the probe pass starts on the first frame, not at mount', () => {
     assert.equal(lines[6], 'Video · checking…', 'with the rows that are not answered yet');
     await settle();
     assert.deepEqual(asked, [
-      'pexels', 'pixabay', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
+      'pexels', 'pixabay', 'wikimedia', 'nasa', 'archive', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
         'piper', 'azure', 'elevenlabs', 'google', 'freesound', 'ffmpeg', 'hyperframes',
     ], 'the probes start after the frame');
     assert.equal(rows(component)[6], 'Video · ready');
@@ -2201,7 +2201,7 @@ describe('an install re-probes only the option it installed', () => {
     });
     const { pending, component } = await openTtsSection(host);
     assert.deepEqual(asked, [
-      'pexels', 'pixabay', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
+      'pexels', 'pixabay', 'wikimedia', 'nasa', 'archive', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
         'piper', 'azure', 'elevenlabs', 'google', 'freesound', 'ffmpeg', 'hyperframes',
     ], 'the opening pass asks every option');
     asked.length = 0;

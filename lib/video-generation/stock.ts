@@ -73,7 +73,7 @@ const path = require('node:path');
 const { WorkspaceError } = require('./errors.ts');
 const redact = require('./redact.ts');
 
-const PROVIDER_ORDER = Object.freeze(['pexels', 'pixabay']);
+const PROVIDER_ORDER = Object.freeze(['pexels', 'pixabay', 'wikimedia', 'nasa', 'archive']);
 
 // The closed provider catalog: the two options of the `video` section, each with its own API
 // endpoints, its pinned hosts and its own named licence (Pexels License / Pixabay Content License,
@@ -107,6 +107,46 @@ const PROVIDERS = Object.freeze({
     mediaHosts: Object.freeze(['pixabay.com', 'cdn.pixabay.com']),
     licence: 'Pixabay Content License',
     licenceUrl: 'https://pixabay.com/service/license/',
+  }),
+  wikimedia: Object.freeze({
+    id: 'wikimedia',
+    label: 'Wikimedia Commons',
+    keyless: true,
+    api: Object.freeze({
+      video: 'https://commons.wikimedia.org/w/api.php',
+      image: 'https://commons.wikimedia.org/w/api.php',
+    }),
+    apiHost: 'commons.wikimedia.org',
+    mediaHosts: Object.freeze(['upload.wikimedia.org']),
+    licence: 'Wikimedia Commons file licence',
+    licenceUrl: 'https://commons.wikimedia.org/wiki/Commons:Licensing',
+  }),
+  nasa: Object.freeze({
+    id: 'nasa',
+    label: 'NASA Image and Video Library',
+    keyless: true,
+    api: Object.freeze({
+      video: 'https://images-api.nasa.gov/search',
+      image: 'https://images-api.nasa.gov/search',
+    }),
+    apiHost: 'images-api.nasa.gov',
+    mediaHosts: Object.freeze(['images-assets.nasa.gov']),
+    licence: 'NASA Media Usage Guidelines',
+    licenceUrl: 'https://www.nasa.gov/nasa-brand-center/images-and-media/',
+  }),
+  archive: Object.freeze({
+    id: 'archive',
+    label: 'Internet Archive',
+    keyless: true,
+    api: Object.freeze({
+      video: 'https://archive.org/advancedsearch.php',
+      image: 'https://archive.org/advancedsearch.php',
+    }),
+    apiHost: 'archive.org',
+    mediaHosts: Object.freeze(['archive.org']),
+    mediaHostSuffixes: Object.freeze(['.archive.org']),
+    licence: 'Internet Archive item licence',
+    licenceUrl: 'https://archive.org/about/terms.php',
   }),
 });
 
@@ -147,7 +187,7 @@ const MESSAGES = Object.freeze({
   provider_invalid: 'A stock request needs the stock provider the video section chose.',
   // The stock direction of the section rule. One fixed sentence, naming the command that
   // changes the section, and never the caller's own words.
-  needs_stock: 'The video section is set to a local Wan model, so stock footage cannot be used: choose Pexels or Pixabay with /video-generation.',
+  needs_stock: 'The video section is set to a local Wan model, so stock footage cannot be used: choose a stock provider with /video-generation.',
   kind_invalid: 'A stock search asks for video or image.',
   query_invalid: 'A stock search needs a search query.',
   orientation_invalid: 'A stock orientation is landscape, portrait or square.',
@@ -281,6 +321,19 @@ function hostnameOf(href) {
   return url === null ? '' : url.hostname.toLowerCase();
 }
 
+function mediaHostAllowed(provider, hostname) {
+  const host = String(hostname || '').toLowerCase();
+  if (provider.mediaHosts.some((allowed) => allowed.toLowerCase() === host)) return true;
+  const suffixes = Array.isArray(provider.mediaHostSuffixes) ? provider.mediaHostSuffixes : [];
+  return suffixes.some((suffix) => host.endsWith(String(suffix).toLowerCase()));
+}
+
+function hostPinned(provider, hostname) {
+  const host = String(hostname || '').toLowerCase();
+  if (String(provider.apiHost).toLowerCase() === host) return true;
+  return mediaHostAllowed(provider, host);
+}
+
 function pinnedHostsOf(provider) {
   const hosts = [provider.apiHost, ...provider.mediaHosts];
   return hosts.map((host) => host.toLowerCase()).filter((host, index) => hosts.indexOf(host) === index);
@@ -293,7 +346,7 @@ function checkedMediaUrl(provider, value) {
   if (url === null || url.protocol !== 'https:' || url.username !== '' || url.password !== '') {
     throw refuse('scheme_refused');
   }
-  if (!provider.mediaHosts.includes(url.hostname.toLowerCase())) throw refuse('host_refused', provider.label);
+  if (!mediaHostAllowed(provider, url.hostname.toLowerCase())) throw refuse('host_refused', provider.label);
   return url;
 }
 
@@ -608,6 +661,294 @@ function candidateOfItem(provider, kind, item) {
   return kind === 'video' ? pixabayVideoCandidate(provider, item) : pixabayImageCandidate(provider, item);
 }
 
+// --- keyless stock providers (Wikimedia Commons, NASA, Internet Archive) ---------------------
+const KEYLESS_VIDEO_MAX_BYTES = DEFAULT_MAX_BYTES;
+const ARCHIVE_VIDEO_FORMATS = Object.freeze(['h.264 IA', 'h.264', 'MPEG4', 'WebM', 'Ogg Video']);
+const NASA_VIDEO_RENDITIONS = Object.freeze(['~large.mp4', '~medium.mp4', '~orig.mp4', '~small.mp4', '~mobile.mp4', '~preview.mp4']);
+
+function httpsUpgradeHref(value) {
+  const url = parsedUrl(value);
+  if (url === null) return null;
+  if (url.username !== '' || url.password !== '') return null;
+  if (url.protocol === 'http:') url.protocol = 'https:';
+  if (url.protocol !== 'https:') return null;
+  return url.href;
+}
+
+function stripMarkup(value) {
+  return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// A per-file licence this slice accepts: public domain, CC0, CC BY or CC BY-SA. NC and ND variants
+// and unknown all-rights statements are dropped; the licence name and URL are kept as the source
+// states them.
+function freeLicence(name, url) {
+  const licenceName = stripMarkup(name);
+  const licenceUrl = httpsUpgradeHref(url);
+  const combined = `${licenceName} ${licenceUrl ?? ''}`.toLowerCase();
+  if (combined.trim() === '') return null;
+  if (/\bnc\b|\bnd\b|-nc\b|-nd\b|noncommercial|noderiv|no derivative/.test(combined)) return null;
+  const allowed = /(cc0|public domain|publicdomain\/(zero|mark)|creativecommons\.org\/licenses\/by|cc[ -]by)/.test(combined);
+  if (!allowed) return null;
+  return { licence: licenceName === '' ? 'Creative Commons licence' : licenceName, licenceUrl: licenceUrl ?? 'https://creativecommons.org/licenses/' };
+}
+
+function wikimediaLicence(extmetadata) {
+  const md = isObject(extmetadata) ? extmetadata : {};
+  const name = isObject(md.LicenseShortName) ? String(md.LicenseShortName.value ?? '') : '';
+  const url = isObject(md.LicenseUrl) ? String(md.LicenseUrl.value ?? '') : '';
+  const free = freeLicence(name, url);
+  if (free === null) return null;
+  const artist = isObject(md.Artist) ? stripMarkup(md.Artist.value) : '';
+  return { ...free, author: artist };
+}
+
+function wikimediaCandidates(provider, kind, payload) {
+  const pages = isObject(payload) && isObject(payload.query) && Array.isArray(payload.query.pages) ? payload.query.pages : [];
+  const allowedMimes = kind === 'video' ? ['video/webm', 'video/ogg'] : ['image/jpeg', 'image/png', 'image/webp'];
+  const out = [];
+  for (const page of pages) {
+    if (!isObject(page)) continue;
+    const info = Array.isArray(page.imageinfo) && isObject(page.imageinfo[0]) ? page.imageinfo[0] : null;
+    if (info === null) continue;
+    if (!allowedMimes.includes(String(info.mime ?? '').toLowerCase())) continue;
+    const licence = wikimediaLicence(info.extmetadata);
+    if (licence === null) continue;
+    const id = idOf(page.pageid);
+    const pageUrl = httpsUpgradeHref(info.descriptionurl);
+    const downloadUrl = httpsUpgradeHref(info.url);
+    const width = wholeNumber(info.width);
+    const height = wholeNumber(info.height);
+    if (id === null || pageUrl === null || downloadUrl === null || width === null || height === null) continue;
+    const title = titleOf(String(page.title ?? '').replace(/^File:/, ''));
+    const candidate: any = {
+      ...baseCandidate(provider, id, kind),
+      pageUrl,
+      downloadUrl,
+      width,
+      height,
+      bytes: byteSizeOf(info.size) ?? undefined,
+      licence: licence.licence,
+      licenceUrl: licence.licenceUrl,
+      author: licence.author,
+    };
+    if (title) candidate.title = title;
+    const duration = secondsOf(info.duration);
+    if (duration !== null) candidate.duration = duration;
+    out.push(candidate);
+  }
+  return out;
+}
+
+async function fetchJson(provider, url, request, fetchImpl) {
+  if (url.protocol !== 'https:' || url.host.toLowerCase() !== provider.apiHost) throw refuse('host_refused', provider.label);
+  const body = await searchAnswer(provider, url, request, fetchImpl);
+  try {
+    return JSON.parse(body.toString('utf8'));
+  } catch {
+    throw refuse('response_invalid');
+  }
+}
+
+async function nasaAssetHrefs(provider, nasaId, fetchImpl) {
+  const url = new URL(`https://images-api.nasa.gov/asset/${encodeURIComponent(nasaId)}`);
+  const payload = await fetchJson(provider, url, requestOf(provider, ''), fetchImpl);
+  const items = isObject(payload) && isObject(payload.collection) && Array.isArray(payload.collection.items) ? payload.collection.items : [];
+  return items.map((item) => (isObject(item) ? httpsUpgradeHref(item.href) : null)).filter((href) => href !== null);
+}
+
+async function nasaCandidates(provider, kind, payload, fetchImpl) {
+  const items = isObject(payload) && isObject(payload.collection) && Array.isArray(payload.collection.items) ? payload.collection.items : [];
+  const out = [];
+  for (const item of items) {
+    if (!isObject(item) || !Array.isArray(item.data) || !isObject(item.data[0])) continue;
+    const data = item.data[0];
+    const id = idOf(data.nasa_id);
+    if (id === null) continue;
+    const title = titleOf(data.title);
+    const pageUrl = `https://images.nasa.gov/details/${encodeURIComponent(id)}`;
+    if (kind === 'image') {
+      const links = Array.isArray(item.links) ? item.links : [];
+      let best = null;
+      for (const link of links) {
+        if (!isObject(link)) continue;
+        const href = httpsUpgradeHref(link.href);
+        const width = wholeNumber(link.width);
+        const height = wholeNumber(link.height);
+        if (href === null || width === null || height === null) continue;
+        if (best === null || width * height > best.width * best.height) best = { href, width, height };
+      }
+      if (best === null) continue;
+      const candidate: any = {
+        ...baseCandidate(provider, id, kind),
+        pageUrl,
+        downloadUrl: best.href,
+        width: best.width,
+        height: best.height,
+        licence: provider.licence,
+        licenceUrl: provider.licenceUrl,
+        author: 'NASA',
+      };
+      if (title) candidate.title = title;
+      out.push(candidate);
+    } else {
+      let hrefs;
+      try {
+        hrefs = await nasaAssetHrefs(provider, id, fetchImpl);
+      } catch {
+        continue;
+      }
+      let picked = null;
+      for (const suffix of NASA_VIDEO_RENDITIONS) {
+        picked = hrefs.find((href) => href.endsWith(suffix)) ?? null;
+        if (picked !== null) break;
+      }
+      if (picked === null) picked = hrefs.find((href) => /\.mp4(\?|$)/i.test(href)) ?? null;
+      if (picked === null) continue;
+      const candidate: any = {
+        ...baseCandidate(provider, id, kind),
+        pageUrl,
+        downloadUrl: picked,
+        licence: provider.licence,
+        licenceUrl: provider.licenceUrl,
+        author: 'NASA',
+      };
+      if (title) candidate.title = title;
+      out.push(candidate);
+    }
+  }
+  return out;
+}
+
+function archiveLicence(licenseurl) {
+  const url = httpsUpgradeHref(licenseurl);
+  if (url === null) return null;
+  const text = url.toLowerCase();
+  if (!/creativecommons\.org\/(publicdomain\/(zero|mark)|licenses\/by(\/|-sa\/))/.test(text)) return null;
+  if (/\/licenses\/(by-nc|by-nd|by-nc-sa|by-nc-nd)/.test(text)) return null;
+  const version = /\/(\d+\.\d+)\/?$/.exec(text);
+  const suffix = version ? ` ${version[1]}` : '';
+  let licence = 'Creative Commons licence';
+  if (text.includes('publicdomain/zero')) licence = `CC0${suffix}`;
+  else if (text.includes('publicdomain/mark')) licence = `Public Domain Mark${suffix}`;
+  else if (text.includes('/licenses/by-sa')) licence = `CC BY-SA${suffix}`;
+  else if (text.includes('/licenses/by')) licence = `CC BY${suffix}`;
+  return { licence, licenceUrl: url };
+}
+
+function archiveDownloadUrl(identifier, name) {
+  const segments = String(name).split('/').map((part) => encodeURIComponent(part)).join('/');
+  return `https://archive.org/download/${encodeURIComponent(identifier)}/${segments}`;
+}
+
+function archiveVideoFile(files) {
+  const good = [];
+  for (const file of files) {
+    if (!isObject(file) || file.private === true || file.private === 'true') continue;
+    const format = String(file.format ?? '');
+    const rank = ARCHIVE_VIDEO_FORMATS.indexOf(format);
+    if (rank < 0) continue;
+    const name = isNonblankString(file.name) ? file.name : '';
+    const bytes = byteSizeOf(Number(file.size));
+    if (name === '' || bytes === null || bytes > KEYLESS_VIDEO_MAX_BYTES) continue;
+    good.push({ file, rank, bytes, name });
+  }
+  good.sort((a, b) => a.rank - b.rank || b.bytes - a.bytes || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return good.length > 0 ? good[0] : null;
+}
+
+function archiveImageFile(files) {
+  const good = [];
+  for (const file of files) {
+    if (!isObject(file) || file.private === true || file.private === 'true') continue;
+    const name = isNonblankString(file.name) ? file.name : '';
+    if (!/\.(jpe?g|png|webp)$/i.test(name)) continue;
+    const bytes = byteSizeOf(Number(file.size));
+    if (bytes === null || bytes > DEFAULT_MAX_BYTES) continue;
+    const width = wholeNumber(Number(file.width)) ?? 0;
+    const height = wholeNumber(Number(file.height)) ?? 0;
+    good.push({ file, bytes, name, width, height });
+  }
+  good.sort((a, b) => (b.width * b.height) - (a.width * a.height) || b.bytes - a.bytes || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return good.length > 0 ? good[0] : null;
+}
+
+async function archiveCandidates(provider, kind, payload, fetchImpl, limit) {
+  const docs = isObject(payload) && isObject(payload.response) && Array.isArray(payload.response.docs) ? payload.response.docs : [];
+  const out = [];
+  let inspected = 0;
+  for (const doc of docs) {
+    if (out.length >= limit || inspected >= limit * 2) break;
+    if (!isObject(doc)) continue;
+    const identifier = isNonblankString(doc.identifier) ? doc.identifier.trim() : '';
+    if (identifier === '') continue;
+    const licence = archiveLicence(doc.licenseurl);
+    if (licence === null) continue;
+    inspected += 1;
+    let meta;
+    try {
+      meta = await fetchJson(provider, new URL(`https://archive.org/metadata/${encodeURIComponent(identifier)}`), requestOf(provider, ''), fetchImpl);
+    } catch {
+      continue;
+    }
+    const files = isObject(meta) && Array.isArray(meta.files) ? meta.files : [];
+    const chosen = kind === 'video' ? archiveVideoFile(files) : archiveImageFile(files);
+    if (chosen === null) continue;
+    const metadata = isObject(meta.metadata) ? meta.metadata : {};
+    const rawCreator = metadata.creator;
+    const author = Array.isArray(rawCreator) ? rawCreator.filter((entry) => isNonblankString(entry)).join(', ') : (isNonblankString(rawCreator) ? rawCreator : '');
+    const title = titleOf(isNonblankString(doc.title) ? doc.title : metadata.title);
+    const width = wholeNumber(Number(chosen.file.width));
+    const height = wholeNumber(Number(chosen.file.height));
+    const candidate: any = {
+      ...baseCandidate(provider, identifier, kind),
+      pageUrl: `https://archive.org/details/${encodeURIComponent(identifier)}`,
+      downloadUrl: archiveDownloadUrl(identifier, chosen.name),
+      bytes: chosen.bytes,
+      licence: licence.licence,
+      licenceUrl: licence.licenceUrl,
+      author,
+    };
+    if (title) candidate.title = title;
+    if (width !== null && height !== null) {
+      candidate.width = width;
+      candidate.height = height;
+    }
+    const length = secondsOf(Number(chosen.file.length));
+    if (length !== null) candidate.duration = length;
+    out.push(candidate);
+  }
+  return out;
+}
+
+async function candidatesOfAnswer({ provider, kind, payload, limit, fetchImpl, apiKey }) {
+  let candidates = [];
+  if (provider.id === 'pexels' || provider.id === 'pixabay') {
+    for (const item of itemsOf(provider, kind, payload)) {
+      const candidate = candidateOfItem(provider, kind, item);
+      if (candidate !== null) candidates.push(candidate);
+    }
+  } else if (provider.id === 'wikimedia') {
+    candidates = wikimediaCandidates(provider, kind, payload);
+  } else if (provider.id === 'nasa') {
+    candidates = await nasaCandidates(provider, kind, payload, fetchImpl);
+  } else if (provider.id === 'archive') {
+    candidates = await archiveCandidates(provider, kind, payload, fetchImpl, limit);
+  } else {
+    throw refuse('response_invalid');
+  }
+  candidates = candidates.filter((candidate) => mediaHostAllowed(provider, hostnameOf(candidate.downloadUrl)));
+  candidates.sort(compareCandidates);
+  const forms = apiKey === '' ? [] : redact.secretForms(apiKey);
+  const safe = [];
+  for (const candidate of candidates) {
+    const projected = redact.redactValue(candidate, forms);
+    if (redact.changed(candidate, projected, ['downloadUrl'])) continue;
+    safe.push(projected);
+  }
+  return safe.slice(0, limit);
+}
+
 // The items of one answer. Pexels answers `videos` or `photos`; Pixabay answers `hits`. Anything else
 // is an answer this module does not read.
 function itemsOf(provider, kind, payload) {
@@ -658,23 +999,50 @@ function searchUrl(provider, kind, { query, orientation, limit, apiKey }) {
     url.searchParams.set('query', query);
     url.searchParams.set('per_page', String(limit));
     if (word !== null) url.searchParams.set('orientation', word);
-  } else {
+  } else if (provider.id === 'pixabay') {
     url.searchParams.set('key', apiKey);
     url.searchParams.set('q', query);
     url.searchParams.set('per_page', String(Math.max(limit, PIXABAY_MIN_PER_PAGE)));
     if (kind === 'image') url.searchParams.set('image_type', 'photo');
     if (word !== null) url.searchParams.set('orientation', word);
+  } else if (provider.id === 'wikimedia') {
+    url.searchParams.set('action', 'query');
+    url.searchParams.set('generator', 'search');
+    url.searchParams.set('gsrsearch', `${query} filetype:${kind === 'video' ? 'video' : 'bitmap'}`);
+    url.searchParams.set('gsrnamespace', '6');
+    url.searchParams.set('gsrlimit', String(limit));
+    url.searchParams.set('prop', 'imageinfo');
+    url.searchParams.set('iiprop', 'url|mime|size|extmetadata');
+    url.searchParams.set('iiextmetadatafilter', 'LicenseShortName|LicenseUrl|Artist');
+    url.searchParams.set('format', 'json');
+    url.searchParams.set('formatversion', '2');
+  } else if (provider.id === 'nasa') {
+    url.searchParams.set('q', query);
+    url.searchParams.set('media_type', kind);
+    url.searchParams.set('page_size', String(limit));
+  } else {
+    const mediatype = kind === 'video' ? 'movies' : 'image';
+    url.searchParams.set('q', `${query} AND mediatype:${mediatype} AND licenseurl:*`);
+    url.searchParams.set('fl[]', 'identifier');
+    url.searchParams.append('fl[]', 'title');
+    url.searchParams.append('fl[]', 'licenseurl');
+    url.searchParams.set('rows', String(limit));
+    url.searchParams.set('page', '1');
+    url.searchParams.set('output', 'json');
   }
   if (url.protocol !== 'https:' || url.host.toLowerCase() !== provider.apiHost) throw refuse('host_refused', provider.label);
   return url;
 }
 
 // The key goes in the header for Pexels and in the query for Pixabay, and nowhere else: no cookie,
-// no referer and no other header is ever added.
+// no referer and no other header is ever added. A keyless provider sends only an identifying
+// User-Agent where its policy asks for one (Wikimedia) and an Accept header otherwise.
 function requestOf(provider, apiKey) {
-  return provider.id === 'pexels'
-    ? { method: 'GET', headers: { authorization: apiKey }, redirect: 'manual' }
-    : { method: 'GET', headers: {}, redirect: 'manual' };
+  if (provider.id === 'pexels') return { method: 'GET', headers: { authorization: apiKey }, redirect: 'manual' };
+  if (provider.id === 'pixabay') return { method: 'GET', headers: {}, redirect: 'manual' };
+  const headers = { Accept: 'application/json' };
+  if (provider.id === 'wikimedia') headers['User-Agent'] = 'pi-studio-generation (Pi video plugin stock search)';
+  return { method: 'GET', headers, redirect: 'manual' };
 }
 
 async function searchAnswer(provider, url, request, fetchImpl) {
@@ -729,18 +1097,21 @@ async function stockSearch(options: StockSearchSeam = {}) {
   const orientation = orientationOf(settings.orientation);
   const limit = limitOf(settings.limit);
   const fetchImpl = fetchOf(settings.fetch);
-  const getKey = keyResolverOf(settings.getKey);
 
-  // The ONE resolution of the credential, and only here. A failed lookup is no key rather than an
-  // error of its own, so nothing about the lookup can be repeated.
-  let resolved = null;
-  try {
-    resolved = await getKey(provider.service);
-  } catch {
-    resolved = null;
+  // The ONE resolution of the credential, and only here, for a provider that has a key. A keyless
+  // provider sends no credential and never asks the resolver.
+  let apiKey = '';
+  if (provider.keyless !== true) {
+    const getKey = keyResolverOf(settings.getKey);
+    let resolved = null;
+    try {
+      resolved = await getKey(provider.service);
+    } catch {
+      resolved = null;
+    }
+    apiKey = typeof resolved === 'string' ? resolved.trim() : '';
+    if (apiKey === '') throw refuse('key_missing', provider.label);
   }
-  const apiKey = typeof resolved === 'string' ? resolved.trim() : '';
-  if (apiKey === '') throw refuse('key_missing', provider.label);
 
   const url = searchUrl(provider, kind, { query, orientation, limit, apiKey });
   const body = await searchAnswer(provider, url, requestOf(provider, apiKey), fetchImpl);
@@ -752,27 +1123,9 @@ async function stockSearch(options: StockSearchSeam = {}) {
     throw refuse('response_invalid');
   }
 
-  const candidates = [];
-  for (const item of itemsOf(provider, kind, payload)) {
-    const candidate = candidateOfItem(provider, kind, item);
-    // A candidate whose media URL this provider does not serve could never be downloaded, so it is
-    // not offered rather than offered and refused later.
-    if (candidate === null) continue;
-    if (!provider.mediaHosts.includes(hostnameOf(candidate.downloadUrl))) continue;
-    candidates.push(candidate);
-  }
-  candidates.sort(compareCandidates);
   // Nothing an upstream answer contributes leaves this function unredacted: a provider that echoed the
-  // key would otherwise put it in the model's hands, in `assets.json` and in the cache sidecar. A
-  // projected URL that changed under redaction is dropped, because it can no longer be fetched.
-  const forms = redact.secretForms(apiKey);
-  const safe = [];
-  for (const candidate of candidates) {
-    const projected = redact.redactValue(candidate, forms);
-    if (redact.changed(candidate, projected, ['downloadUrl'])) continue;
-    safe.push(projected);
-  }
-  return safe.slice(0, limit);
+  // key would otherwise put it in the model's hands, in `assets.json` and in the cache sidecar.
+  return candidatesOfAnswer({ provider, kind, payload, limit, fetchImpl, apiKey });
 }
 
 function checkedCandidate(provider, candidate) {
@@ -800,8 +1153,9 @@ function redirectLocationOf(response) {
 }
 
 // The one destination a redirect may reach: `https:`, no credential, no nondefault port, and a
-// hostname the provider pins EXACTLY. Anything else is refused before a second request exists.
-function pinnedHop(response, current, pinned) {
+// hostname the provider pins (its API host, a media host, or a pinned wildcard suffix). Anything
+// else is refused before a second request exists.
+function pinnedHop(response, current, provider) {
   const location = redirectLocationOf(response);
   if (location === null) throw refuse('redirect_unpinned');
   let resolved = null;
@@ -814,7 +1168,7 @@ function pinnedHop(response, current, pinned) {
   if (next === null || next.protocol !== 'https:') throw refuse('redirect_unpinned');
   if (next.username !== '' || next.password !== '') throw refuse('redirect_unpinned');
   if (next.port !== '') throw refuse('redirect_unpinned');
-  if (!pinned.includes(next.hostname.toLowerCase())) throw refuse('redirect_unpinned');
+  if (!hostPinned(provider, next.hostname.toLowerCase())) throw refuse('redirect_unpinned');
   next.hash = '';
   return next;
 }
@@ -822,7 +1176,6 @@ function pinnedHop(response, current, pinned) {
 // ONE bounded download of the media URL, with every redirect decided here. The media request adds no
 // header at all: the download link needs no key, so nothing of the caller's is sent with it.
 async function downloadMedia({ provider, url, fetchImpl, maxBytes }) {
-  const pinned = pinnedHostsOf(provider);
   const visited = new Set([url.href]);
   let current = url;
   let hops = 0;
@@ -843,7 +1196,7 @@ async function downloadMedia({ provider, url, fetchImpl, maxBytes }) {
     if (status >= 300 && status < 400) {
       discardBody(response);
       if (!REDIRECT_STATUSES.has(status)) throw refuse('redirect_refused');
-      const next = pinnedHop(response, current, pinned);
+      const next = pinnedHop(response, current, provider);
       if (visited.has(next.href)) throw refuse('redirect_loop');
       if (hops >= MAX_REDIRECTS) throw refuse('redirect_limit');
       visited.add(next.href);

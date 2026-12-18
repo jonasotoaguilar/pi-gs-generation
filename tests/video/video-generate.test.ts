@@ -53,7 +53,7 @@ const TEXT_ONLY = 'wan21-t2v-1.3b-q4';
 
 // The fixed sentences this task owns, verbatim.
 const NEEDS_GENERATED = 'The video section is set to stock footage, so no clip can be generated: choose a local Wan model with /video-generation.';
-const NEEDS_STOCK = 'The video section is set to a local Wan model, so stock footage cannot be used: choose Pexels or Pixabay with /video-generation.';
+const NEEDS_STOCK = 'The video section is set to a local Wan model, so stock footage cannot be used: choose a stock provider with /video-generation.';
 const BINDING_UNAVAILABLE = 'The video slice needs the stable-diffusion binding at version 0.15.0, and that version is not installed; install it with /video-generation.';
 const PROMPT_REQUIRED = 'video_generate needs `prompt`: a nonblank description of the clip, and nothing was generated.';
 const SEED_INVALID = 'video_generate takes `seed` as an integer from 0 to 4294967295; nothing was generated.';

@@ -323,7 +323,7 @@ describe('preflight', () => {
   });
 
   test('a section with nothing ready is unconfigured, and nothing is written', async () => {
-    const { tool, seen } = makeTool({ settings: {}, probes: { pexels: 'no key', pixabay: 'no key', ...NO_WAN } });
+    const { tool, seen } = makeTool({ settings: {}, probes: { pexels: 'no key', pixabay: 'no key', wikimedia: 'unconfigured', nasa: 'unconfigured', archive: 'unconfigured', ...NO_WAN } });
     const result = await call(tool, { operation: 'preflight', sections: ['video'] });
     assert.equal(result.isError, undefined);
     assert.equal(result.details.ok, false);
@@ -523,7 +523,7 @@ describe('artifacts', () => {
   });
 
   test('checks no section before writing', async () => {
-    const { tool, seen, workspaceRoot } = makeTool({ settings: {}, probes: { pexels: 'no key', pixabay: 'no key', ...NO_WAN } });
+    const { tool, seen, workspaceRoot } = makeTool({ settings: {}, probes: { pexels: 'no key', pixabay: 'no key', wikimedia: 'unconfigured', nasa: 'unconfigured', archive: 'unconfigured', ...NO_WAN } });
     const written = await call(tool, { operation: 'artifact_write', slug: 'demo', name: 'plan', content: PLAN });
     assert.equal(written.isError, undefined);
     assert.ok(fs.existsSync(path.join(workspaceRoot, 'demo', 'plan.json')));

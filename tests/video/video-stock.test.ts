@@ -1127,3 +1127,199 @@ describe('stock fetch', () => {
     assert.equal(sidecar.includes(PIXABAY_VIDEO_CANDIDATE.downloadUrl), true);
   });
 });
+
+// --- keyless stock providers (Wikimedia Commons, NASA, Internet Archive) -------------------
+
+describe('keyless stock providers need no key', () => {
+  const WIKI_PAYLOAD = {
+    query: {
+      pages: [
+        {
+          pageid: 42,
+          title: 'File:Earth from space.webm',
+          imageinfo: [{
+            url: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Earth.webm',
+            descriptionurl: 'https://commons.wikimedia.org/wiki/File:Earth_from_space.webm',
+            mime: 'video/webm',
+            size: 1234567,
+            width: 1920,
+            height: 1080,
+            duration: 12.5,
+            extmetadata: {
+              LicenseShortName: { value: 'CC BY-SA 4.0' },
+              LicenseUrl: { value: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+              Artist: { value: '<a href="/wiki/User:X">Jane Doe</a>' },
+            },
+          }],
+        },
+        {
+          pageid: 43,
+          title: 'File:Noncommercial.webm',
+          imageinfo: [{
+            url: 'https://upload.wikimedia.org/wikipedia/commons/c/cd/Nc.webm',
+            descriptionurl: 'https://commons.wikimedia.org/wiki/File:Nc.webm',
+            mime: 'video/webm',
+            size: 1000,
+            width: 640,
+            height: 360,
+            extmetadata: {
+              LicenseShortName: { value: 'CC BY-NC 4.0' },
+              LicenseUrl: { value: 'https://creativecommons.org/licenses/by-nc/4.0/' },
+            },
+          }],
+        },
+        {
+          pageid: 44,
+          title: 'File:EasterIsland.jpg',
+          imageinfo: [{
+            url: 'https://upload.wikimedia.org/wikipedia/commons/e/ef/EasterIsland.jpg',
+            descriptionurl: 'https://commons.wikimedia.org/wiki/File:EasterIsland.jpg',
+            mime: 'image/jpeg',
+            size: 2000,
+            width: 800,
+            height: 600,
+          }],
+        },
+      ],
+    },
+  };
+
+  test('Wikimedia answers a video candidate with its per-file licence, author and a User-Agent', async () => {
+    const { fetch, calls } = scriptedFetch(jsonAnswer(WIKI_PAYLOAD));
+    const candidates = await stockSearch({ provider: 'wikimedia', kind: 'video', query: 'earth', fetch });
+    assert.equal(candidates.length, 1, 'the noncommercial video and the image for a video search are dropped');
+    const [candidate] = candidates;
+    assert.equal(candidate.provider, 'wikimedia');
+    assert.equal(candidate.id, '42');
+    assert.equal(candidate.kind, 'video');
+    assert.equal(candidate.licence, 'CC BY-SA 4.0');
+    assert.equal(candidate.licenceUrl, 'https://creativecommons.org/licenses/by-sa/4.0/');
+    assert.equal(candidate.author, 'Jane Doe');
+    assert.equal(candidate.width, 1920);
+    assert.equal(candidate.duration, 12.5);
+    assert.equal(candidate.bytes, 1234567);
+    assert.match(candidate.downloadUrl, /^https:\/\/upload\.wikimedia\.org\//);
+    assert.equal(calls.length, 1);
+    assert.equal(new URL(calls[0].url).searchParams.get('action'), 'query');
+    assert.match(new URL(calls[0].url).searchParams.get('gsrsearch'), /earth filetype:video/);
+    assert.equal(typeof calls[0].init.headers['User-Agent'], 'string');
+  });
+
+  test('NASA picks an mp4 rendition through the asset endpoint and uses https', async () => {
+    const { fetch, calls } = scriptedFetch(
+      jsonAnswer({ collection: { items: [{ data: [{ nasa_id: 'nasa-1', title: 'Earth from orbit' }], links: [] }] } }),
+      jsonAnswer({
+        collection: {
+          items: [
+            { href: 'http://images-assets.nasa.gov/video/nasa-1/nasa-1~orig.mov' },
+            { href: 'http://images-assets.nasa.gov/video/nasa-1/nasa-1~medium.mp4' },
+          ],
+        },
+      }),
+    );
+    const candidates = await stockSearch({ provider: 'nasa', kind: 'video', query: 'earth', fetch });
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].downloadUrl, 'https://images-assets.nasa.gov/video/nasa-1/nasa-1~medium.mp4');
+    assert.equal(candidates[0].pageUrl, 'https://images.nasa.gov/details/nasa-1');
+    assert.equal(candidates[0].licence, 'NASA Media Usage Guidelines');
+    assert.equal(candidates[0].author, 'NASA');
+    assert.equal(calls.length, 2);
+    assert.match(calls[0].url, /images-api\.nasa\.gov\/search\?/);
+    assert.match(calls[1].url, /images-api\.nasa\.gov\/asset\/nasa-1$/);
+    assert.equal(new URL(calls[0].url).searchParams.get('media_type'), 'video');
+  });
+
+  test('NASA image search picks the largest picture link', async () => {
+    const { fetch } = scriptedFetch(jsonAnswer({
+      collection: {
+        items: [{
+          data: [{ nasa_id: 'img-1', title: 'Earth' }],
+          links: [
+            { href: 'https://images-assets.nasa.gov/image/img-1/img-1~small.jpg', width: 320, height: 240 },
+            { href: 'https://images-assets.nasa.gov/image/img-1/img-1~large.jpg', width: 1600, height: 1200 },
+          ],
+        }],
+      },
+    }));
+    const candidates = await stockSearch({ provider: 'nasa', kind: 'image', query: 'earth', fetch });
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].downloadUrl, 'https://images-assets.nasa.gov/image/img-1/img-1~large.jpg');
+    assert.equal(candidates[0].width, 1600);
+    assert.equal(candidates[0].kind, 'image');
+  });
+
+  test('Internet Archive picks a capped mp4 derivative under a free licence and skips NC items', async () => {
+    const { fetch, calls } = scriptedFetch(
+      jsonAnswer({
+        response: {
+          docs: [
+            { identifier: 'free-item', title: 'Free item', licenseurl: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+            { identifier: 'nc-item', title: 'NC item', licenseurl: 'https://creativecommons.org/licenses/by-nc/4.0/' },
+          ],
+        },
+      }),
+      jsonAnswer({
+        metadata: { creator: 'A Creator' },
+        files: [
+          { name: 'Free item.mp4', format: 'MPEG4', size: '200000000', width: '1920', height: '1080', length: '100.5' },
+          { name: 'Free item.mp4', format: 'h.264 IA', size: '10000000', width: '1280', height: '720', length: '60.5' },
+          { name: 'private.mp4', format: 'h.264', size: '1000', private: 'true' },
+        ],
+      }),
+    );
+    const candidates = await stockSearch({ provider: 'archive', kind: 'video', query: 'ocean', fetch });
+    assert.equal(candidates.length, 1);
+    assert.equal(candidates[0].id, 'free-item');
+    assert.equal(candidates[0].licence, 'CC BY-SA 4.0');
+    assert.equal(candidates[0].author, 'A Creator');
+    assert.equal(candidates[0].bytes, 10000000);
+    assert.equal(candidates[0].duration, 60.5);
+    assert.equal(candidates[0].width, 1280);
+    assert.equal(candidates[0].downloadUrl, 'https://archive.org/download/free-item/Free%20item.mp4');
+    assert.equal(candidates[0].pageUrl, 'https://archive.org/details/free-item');
+    assert.equal(calls.length, 2, 'the NC item never asks for metadata');
+    assert.match(new URL(calls[0].url).searchParams.get('q'), /ocean AND mediatype:movies AND licenseurl:\*/);
+  });
+
+  test('a keyless fetch follows an Internet Archive wildcard redirect and records provenance', async () => {
+    const { cache } = cacheFixture();
+    const { fetch } = scriptedFetch(
+      redirectAnswer('https://ia800123.us.archive.org/Books/free-item/Free%20item.mp4'),
+      mediaAnswer(CLIP),
+    );
+    const entry = await stockFetch({
+      provider: 'archive',
+      candidate: {
+        provider: 'archive',
+        id: 'free-item',
+        kind: 'video',
+        downloadUrl: 'https://archive.org/download/free-item/Free%20item.mp4',
+        licence: 'CC BY-SA 4.0',
+        licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+        author: 'A Creator',
+        width: 1280,
+        height: 720,
+      },
+      cache,
+      fetch,
+    });
+    assert.equal(entry.digest, sha(CLIP));
+    assert.equal(entry.source, 'https://archive.org/download/free-item/Free%20item.mp4');
+    assert.equal(entry.licence, 'CC BY-SA 4.0');
+    assert.equal(entry.author, 'A Creator');
+  });
+
+  test('a keyless fetch refuses a host outside the provider pins', async () => {
+    const { cache } = cacheFixture();
+    const { fetch } = scriptedFetch();
+    await assert.rejects(
+      () => stockFetch({
+        provider: 'wikimedia',
+        candidate: { provider: 'wikimedia', kind: 'video', downloadUrl: 'https://evil.example/x.webm' },
+        cache,
+        fetch,
+      }),
+      (error) => error instanceof WorkspaceError && error.message === 'Refused: that stock URL is not a host Wikimedia Commons serves.',
+    );
+  });
+});
