@@ -353,9 +353,9 @@ function localRows({ root, entries }) {
 }
 
 // The focus comes BEFORE the label, so a person scanning the list reads what each model
-// is for first: `local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 170.5 MB + base
-// 6.94 GB`. One primary fact per column, and the size column states what an install would download
-// now — the adapter alone when its base is already there, both when it is not.
+// is for first: `local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 7.11 GB`. One
+// primary fact per column, and the size column states the ONE total an install would download now —
+// the adapter alone when its base is already there, adapter plus base when it is not.
 function localRowLine(row) {
   const focus = typeof row.focus === 'string' && row.focus !== '' ? row.focus : catalog.focusLabelOf(row.entry);
   const state = row.installed === null ? 'not installed' : 'installed';
@@ -364,12 +364,11 @@ function localRowLine(row) {
 
 function localSizeText(row) {
   if (row.installed !== null) return `${catalog.formatBytes(row.installed.bytes)} on disk`;
-  const parts = [];
-  if (row.pending.ownBytes > 0) parts.push(catalog.formatBytes(row.pending.ownBytes));
+  let total = row.pending.ownBytes > 0 ? row.pending.ownBytes : 0;
   for (const required of row.pending.requires) {
-    if (!required.installed) parts.push(`base ${catalog.formatBytes(required.bytes)}`);
+    if (!required.installed) total += required.bytes;
   }
-  return parts.join(' + ');
+  return catalog.formatBytes(total);
 }
 
 // The install confirmation, as the list of facts it owes BEFORE anything is downloaded. The catalog
