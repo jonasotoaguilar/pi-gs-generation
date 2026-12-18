@@ -20,7 +20,7 @@ Requires Node `^22.19.0 || >=23.6.0` and an `ffmpeg` on `PATH` for video assembl
 | --- | --- |
 | `/image-generation` | Pick the image provider and model: `External providers` (codex, OpenAI, Google Gemini, OpenRouter) or `Local models`. |
 | `image_generate` | Generate one image with the chosen model and save it under the session's generated-images directory. |
-| `/video-generation` | Pick the video sections: `Video`, `Text to speech`, `Music`, `Engine`, with their readiness at a glance. |
+| `/video-generation` | Pick the video sections: `Video`, `Text to speech`, `Music`, `Engine`, with their readiness at a glance. With `ElevenLabs` ready, `enter` opens the account's voice catalog by name (never raw ids); `enter` saves the default voice and `u` uses it in this session. `narrate` without a `voice` uses the stored voice or the catalog default. |
 | `video_assets` | Fetch the assets a video needs (stock footage, narration, music). |
 | `video_compose` | Compose the assets into a finished video. |
 
@@ -38,6 +38,7 @@ choices are offered through `ui.select`.
 | What | Where |
 | --- | --- |
 | Providers, models, defaults | `imageGeneration` and `videoGeneration` blocks in `<agent dir>/settings.json`, and in `<cwd>/.pi/settings.json` for a trusted project. `<agent dir>` is `PI_CODING_AGENT_DIR` or `~/.pi/agent`. |
+| Chosen narration voice | `videoGeneration.ttsVoices.<provider>` = `{ id, name, descriptor }` in the same settings document, set from `/video-generation` → `Text to speech` → `enter` on `ElevenLabs` (default with `enter`, session-only with `u`). |
 | Local image models | the `image` models directory inside `<agent dir>` |
 | Generated images | `<agent dir>/generated-images/<session id>/` |
 | Video roots and cache | `<cwd>/.pi/video`, `<agent dir>/video/{cache,models}` |

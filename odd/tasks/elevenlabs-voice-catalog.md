@@ -51,10 +51,10 @@ S6. Tests cover the voices module (catalog parse, descriptors, default choice, s
 
 | ID | What | Specs | Commit |
 | --- | --- | --- | --- |
-| T1 | Voices module + voice settings store + tests | S1, S3 | none |
-| T2 | Narrate voice resolution (explicit > stored > default) + tests | S2, S4 | none |
-| T3 | Picker: Voice row, voice screen, selection persistence + tests | S2, S3, S5 | none |
-| T4 | Docs (skill audio-and-voice, README) + full verification | S1–S6 | none |
+| T1 | Voices module + voice settings store + tests | S1, S3 | `b18fec1` |
+| T2 | Narrate voice resolution (explicit > stored > default) + tests | S2, S4 | `130612a` |
+| T3 | Picker: Voice row, voice screen, selection persistence + tests | S2, S3, S5 | `eea4b62` |
+| T4 | Docs (skill audio-and-voice, SKILL.md, README) + full verification: npm test 1597/1597 (257 suites), typecheck clean, build 72 files | S1–S6 | this commit |
 
 ## Log
 
