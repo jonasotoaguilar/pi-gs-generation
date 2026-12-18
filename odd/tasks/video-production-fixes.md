@@ -71,9 +71,9 @@ S9. After the tool and skill fixes, a new explainer video for pi-studio-generati
 
 | ID | What | Specs | Commit |
 | --- | --- | --- | --- |
-| T1 | Fix `mixGraph` narration bus with `asplit`, add regression test | S1 | none |
-| T2 | Actionable ElevenLabs failure + voice setup guidance | S3 | none |
-| T3 | Skill/reference corrections: captions owner, music synth rule, image gate, HyperFrames contract, research/intake, QC | S2, S4–S8 | none |
+| T1 | Fix `mixGraph` narration bus with `asplit`, add regression test | S1 | `c024eaf` |
+| T2 | Actionable ElevenLabs failure + voice setup guidance | S3 | `3fcbb86` |
+| T3 | Skill/reference corrections: captions owner, music synth rule, image gate, HyperFrames contract, research/intake, QC | S2, S4–S8 | this commit |
 | T4 | Verification: npm test, typecheck, build | S1–S8 | none |
 | T5 | Rerun the explainer video with intake/direction, research and per-scene QC | S9 | none |
 
