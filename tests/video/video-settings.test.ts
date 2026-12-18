@@ -155,7 +155,7 @@ describe('the closed catalog', () => {
     assert.deepEqual(sections.sectionIds, ['video', 'tts', 'music', 'engine']);
     assert.deepEqual(
       sections.optionsOf('video').map((entry) => entry.id),
-      ['pexels', 'pixabay', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8'],
+      ['pexels', 'pixabay', 'wikimedia', 'nasa', 'archive', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8'],
     );
     assert.deepEqual(
       sections.optionsOf('tts').map((entry) => entry.id),
@@ -184,6 +184,9 @@ describe('the closed catalog', () => {
       kind: 'api',
       service: 'pixabay',
     });
+    assert.deepEqual(option('video', 'wikimedia'), { id: 'wikimedia', label: 'Wikimedia Commons', kind: 'keyless' });
+    assert.deepEqual(option('video', 'nasa'), { id: 'nasa', label: 'NASA Image and Video Library', kind: 'keyless' });
+    assert.deepEqual(option('video', 'archive'), { id: 'archive', label: 'Internet Archive', kind: 'keyless' });
     // T6 (S9, L8): the four local Wan entries are options of the `video` section, in pool order, each
     // with the entry id as its option id and a label that names the family and the quantization.
     for (const [id, label] of [
@@ -225,9 +228,9 @@ describe('the closed catalog', () => {
     });
     for (const section of sections.SECTIONS) {
       for (const entry of section.options) {
-        assert.ok(entry.kind === 'local' || entry.kind === 'api', `${entry.id} has no kind`);
+        assert.ok(entry.kind === 'local' || entry.kind === 'api' || entry.kind === 'keyless', `${entry.id} has no kind`);
         if (entry.kind === 'api') assert.equal(typeof entry.service, 'string', `${entry.id} has no service`);
-        if (entry.kind === 'local') assert.equal('service' in entry, false, `${entry.id} names a service`);
+        if (entry.kind !== 'api') assert.equal('service' in entry, false, `${entry.id} names a service`);
       }
     }
   });
@@ -262,7 +265,7 @@ describe('the closed catalog', () => {
       sections.optionsOf('video')[0].id = 'youtube';
     }, TypeError);
     assert.deepEqual(sections.optionsOf('video').map((entry) => entry.id), [
-      'pexels', 'pixabay', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
+      'pexels', 'pixabay', 'wikimedia', 'nasa', 'archive', 'wan21-t2v-1.3b-q4', 'wan22-ti2v-5b-q3', 'wan22-ti2v-5b-q4', 'wan22-ti2v-5b-q8',
     ]);
   });
 

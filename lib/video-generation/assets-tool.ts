@@ -541,7 +541,15 @@ function assetExtension(entry, cache) {
   // A supplied file keeps its own extension when it is one of its kind's, so the copy reads as what
   // the person handed over rather than as a guess at their bytes.
   if (entry.source === fileImport.SUPPLIED_SOURCE) return fileImport.extensionFor(entry.kind, entry.name);
-  if (entry.kind === 'video') return '.mp4';
+  if (entry.kind === 'video') {
+    let extension = '';
+    try {
+      extension = path.extname(new URL(entry.source).pathname).toLowerCase();
+    } catch {
+      extension = '';
+    }
+    return ['.webm', '.ogv', '.mov', '.mp4'].includes(extension) ? extension : '.mp4';
+  }
   if (entry.kind === 'image') return imageExtension(entry.source);
   if (entry.kind === 'audio') return startsWithRiff(cache.resolve(entry.digest)) ? '.wav' : '.mp3';
   return refuse('asset_invalid', MESSAGES.asset_invalid);

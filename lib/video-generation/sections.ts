@@ -6,11 +6,11 @@
 // its options in a fixed order, and every option is one of two kinds:
 // - `kind: 'local'` — installed on this machine; a `service` key would name a credential it does
 //   not have, so a local option never carries one;
-// - `kind: 'api'` — reached through the API of `service`, whose key Pi holds.
+// - `kind: 'api'` — reached through the API of `service`, whose key Pi holds;
+// - `kind: 'keyless'` — reached through an open API that asks for no key, so it is always ready.
 //
 // One local option needs neither an install nor a key: the cut-aligned synthesizer (`synth`), which
-// is `alwaysReady`. That is the only always-ready fact the catalog states, because every other
-// local option has a binary to install and every API option has a key to configure.
+// is `alwaysReady`. Keyless stock sources need no install and no key either, by their own kind.
 //
 // The catalog is FROZEN all the way down, and this module exports lookups only: there is no
 // `registerSection`, no `addOption` and no mutable map, so nothing outside this file can widen
@@ -29,7 +29,8 @@ const wanCatalog = require('./wan/catalog.ts');
 // holds no key.
 type LocalOption = Readonly<{ id: string; label: string; kind: 'local'; alwaysReady?: boolean }>;
 type ApiOption = Readonly<{ id: string; label: string; kind: 'api'; service: string }>;
-type CatalogOption = LocalOption | ApiOption;
+type KeylessOption = Readonly<{ id: string; label: string; kind: 'keyless' }>;
+type CatalogOption = LocalOption | ApiOption | KeylessOption;
 type CatalogSection = Readonly<{ id: string; label: string; options: readonly CatalogOption[] }>;
 
 const MESSAGES = Object.freeze({
@@ -42,6 +43,10 @@ function local(id: string, label: string): LocalOption {
 
 function api(id: string, label: string, service: string): ApiOption {
   return Object.freeze({ id, label, kind: 'api', service });
+}
+
+function keyless(id: string, label: string): KeylessOption {
+  return Object.freeze({ id, label, kind: 'keyless' });
 }
 
 // The four pool entries are four options of the `video` section, in pool order, each
@@ -66,6 +71,9 @@ const SECTIONS: readonly CatalogSection[] = Object.freeze([
     options: Object.freeze([
       api('pexels', 'Pexels', 'pexels'),
       api('pixabay', 'Pixabay', 'pixabay'),
+      keyless('wikimedia', 'Wikimedia Commons'),
+      keyless('nasa', 'NASA Image and Video Library'),
+      keyless('archive', 'Internet Archive'),
       ...wanCatalog.POOL.map(wanOption),
     ]),
   }),

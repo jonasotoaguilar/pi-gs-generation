@@ -135,6 +135,7 @@ function createReadiness({
     const option = optionById(optionId);
     if (option === null) return 'unconfigured';
     if (option.alwaysReady === true) return 'ready';
+    if (option.kind === 'keyless') return 'ready';
     if (option.kind === 'api') return auth.serviceStatus(registry, option.service);
     if (option.id === 'piper') {
       try {
