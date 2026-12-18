@@ -16,30 +16,26 @@ metadata:
 
 - preflight first; ok:false stop/report remedy verbatim; fresh ok:true resumes.
 - Stock↔Wan exclusive; tools-only media; refusals verbatim; HyperFrames final.
-- Gates: narrate sample:true paid/long; Wan confirm; first-frame look test; one change/iter vs baseline; approve replacement; rights honesty. No manifest/prompt hash/log/cost ledger; no upload.
-- Never invent rights/likeness/claims; record licence/author; no baked text; one master/language.
-- One caption owner: never draw the same caption in the composition HTML and in a sidecar; HyperFrames masters use `captions_mode: none` (captions live in HTML).
-- Research the subject's real surfaces before writing any line (code/commands/settings, not only README); run web research when claims are external and record sources.
-- Ask the person the open intake/direction questions; do not assume style, voice, audience or duration when the brief is thin.
-- Read `skills/image-generation/SKILL.md` before any `image_generate` call (its gate refuses otherwise).
+- Gates: narrate sample:true paid/long; Wan confirm; first-frame look test; one change/iter; approve replacement; rights honesty; no manifest/hash/cost ledger; no upload.
+- Never invent rights/likeness/claims; record licence/author; no baked text; one master/language; one caption owner (HTML or timeline/SRT, never both).
+- Research the real subject first; ask intake/direction questions instead of assuming; read the image skill before `image_generate`.
 
 ## Decision Gates
 
 | Situation | Action |
 | --- | --- |
-| Vague/thin | intake + directions |
+| Vague/thin | intake questions + directions |
 | Unclear/failed | sample/confirm first; reference; fix; 2 rounds/3 takes |
 
 ## Execution Steps
 
-1. Triage/intake ≤5–7: clear/vague/thin; goal+audience; platform+placement, duration/ratio; style/direction+tone (options); languages+captions; CTA; assets (own app images/photos/screenshots, generate stills, stock); must-haves/avoid/rights/disclosure; thin→ask the person the open questions (ask_user_question) + offer 3–4 directions, never assume a brief.
-   Research first: read the subject in its real repository (commands, settings, code, views) and, for external claims/landscape, run web research; write the facts and sources into `plan`/`script` notes before the script.
+1. Intake ≤5–7: clear/vague/thin; goal+audience; platform+shape/duration; style/tone options; languages+captions; CTA; assets; rights/disclosure. Thin→ask the person (`ask_user_question`) + 3–4 directions; never assume. Research first: real code/settings/commands + web sources for external claims; record in plan/script notes.
 2. Direction round if ambiguous: 3–4 (style/grammar/pacing/audio; best/trade-off); recommend; proceed on freedom.
-3. Contract+preflight: plan.json required + shape 16:9|9:16|1:1|4:5|21:9, duration_class short|long, languages, style/tone/audience/cta, captions burn|sidecar|both|none; artifacts as needed (stills+voice→script+timeline; no manifest/hash unless reproduce/edit/project); script.<lang>/timeline.<lang> if multi-language.
-4. Assets+script: 2.5 w/s, 2–7-word beats; hook first (1–3 s short/5 s long); narrate sample:true paid/long + language/locale; voice id never invented: ElevenLabs lists the account catalog by name in `/video-generation` → `Text to speech` → `enter` (chosen voice stored; `narrate` without `voice` uses it or the catalog default), other API providers use named patterns and Piper its installed ids — ask if unknown; music: `music_synthesize` only when the `music` option is `synth`, otherwise `music_search`+`music_fetch` (Freesound licence+API non-commercial); ducking; stills own/generate/stock — read image skill before `image_generate`; Wan hero only (seed/size, 3 takes); stills/Ken Burns/motion rest; one change/iter vs baseline; first-frame look test.
-5. Compose+captions: ffmpeg stills/clips/overlays/narration; HyperFrames UI/charts/type/presentation; shapes L/V/S/F+21:9; captions ≤2 lines, ~42 chars/line, ≤20 chars/s, safe zones; single caption owner (HTML or timeline/SRT, never both); HyperFrames master `captions_mode: none`; captions_mode/caption_style; video_compose language (same master, per-language audio/captions, no baked text).
-6. Verify/QC: probe ±1 s vs plan, streams/audio, loudness/clipping/silence; per narration window confirm voice is present above the music bed (ffmpeg `-ss`/`-to` volumedetect per window), not just a global mean; caption owner check (no HTML text plus sidecar for the same master); caption timing/legibility/safe zone; sample first/mid/end + segment/transition; read frames (recorded≠passed); on failure fix the cause once and rerun only the affected check; 2 rounds, 3 takes/shot.
-7. Deliver/publish: targets, metadata, thumbnail via image_generate, sidecar captions, language variants final.<lang>.mp4/captions.<lang>.srt; no upload; optimize if needed.
+3. Contract+preflight: plan.json + shape 16:9|9:16|1:1|4:5|21:9, duration_class, languages, style/tone/audience/cta, captions mode; artifacts as needed; script.<lang>/timeline.<lang>.
+4. Assets+script: 2.5 w/s, 2–7-word beats; hook first; narrate sample:true paid/long + locale; voice never invented (ElevenLabs catalog: `/video-generation` → `Text to speech` → `enter`; stored; `narrate` falls back to it or the catalog default); `music_synthesize` only under `music=synth`, else `music_search`+`music_fetch`; ducking; stills (read image skill first); Wan hero only (3 takes); one change/iter.
+5. Compose+captions: ffmpeg stills/clips/overlays vs HyperFrames UI/charts/type; shapes; captions ≤2 lines, ~42 chars, ≤20 chars/s, safe zones; HyperFrames master `captions_mode: none`; `video_compose language` variants.
+6. Verify/QC: probe ±1 s, loudness/clipping/silence + per-narration-window voice (ffmpeg volumedetect), caption owner/timing/safe zone, read sampled frames + transitions (recorded≠passed); fix cause once, rerun that check; 2 rounds/3 takes.
+7. Deliver/publish: targets, metadata, thumbnail via `image_generate`, sidecar captions, language variants; no upload.
 
 ## Output Contract
 
@@ -47,4 +43,4 @@ Report artifacts, shape/duration/determinism, probe, captions, licences, QC find
 
 ## References
 
-references/: video-types.md, direction-and-film-grammar.md, platforms-and-specs.md, psychology-and-hooks.md, audio-and-voice.md, captions-and-localization.md, visuals-and-stills.md, compose-and-render.md, hyperframes.md, qc-and-verify.md, reproducibility.md; compose/hyperframes/: composition.md, animation.md, cli.md, design.md. assets/*.json; NOTICE.md.
+references/: video-types, direction-and-film-grammar, platforms-and-specs, psychology-and-hooks, audio-and-voice, captions-and-localization, visuals-and-stills, compose-and-render, hyperframes, qc-and-verify, reproducibility; compose/hyperframes/: composition, animation, cli, design; assets/*.json; NOTICE.md.
