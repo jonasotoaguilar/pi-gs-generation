@@ -726,7 +726,7 @@ test('9b. every local row shows its focus before its label, in one compact line'
   assert.deepEqual(rows, [
     'local · general · Stable Diffusion 1.5 · not installed · 4.27 GB',
     // S9: the one entry of its own focus follows the dominant one as its own run.
-    'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 170.5 MB + base 6.94 GB',
+    'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 7.11 GB',
   ]);
   assert.equal(rows.some((row) => row.startsWith('local · brand · ')), false, 'the empty brand focus is not offered');
   assert.equal(rows.some((row) => row.startsWith('local · game assets · ')), false, 'nor a focus nothing carries');
@@ -1800,7 +1800,7 @@ test('20. enter on a model that is not installed confirms inside the panel, neve
   ui.mounts[0].view.handleInput('\u001b');
   assert.equal(ui.mounts[0].view.state.screen, 'local');
   assert.equal(
-    pageRows(strip(ui.mounts[0].view.render(100))).some((row) => row.replace(/^▸ /, '').trim() === 'local · pixel art · Tiny Non-Commercial · not installed · 8192 B + base 4096 B'),
+    pageRows(strip(ui.mounts[0].view.render(100))).some((row) => row.replace(/^▸ /, '').trim() === 'local · pixel art · Tiny Non-Commercial · not installed · 12288 B'),
     true,
     'the list is back, on the row the question was asked about',
   );
@@ -1857,7 +1857,7 @@ test('9e. the local list keeps every focus in one run, the dominant focus first'
   const rows = ui.selectCalls[1].options.filter((line) => line.startsWith('local · '));
   assert.deepEqual(rows, [
     'local · general · Stable Diffusion 1.5 · not installed · 4.27 GB',
-    'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 170.5 MB + base 6.94 GB',
+    'local · pixel art · Pixel Art XL (SDXL + LoRA) · not installed · 7.11 GB',
   ], 'the general row first, then the pixel art row, catalog order inside each run');
 });
 
