@@ -75,7 +75,7 @@ S9. After the tool and skill fixes, a new explainer video for pi-studio-generati
 | T2 | Actionable ElevenLabs failure + voice setup guidance | S3 | `3fcbb86` |
 | T3 | Skill/reference corrections: captions owner, music synth rule, image gate, HyperFrames contract, research/intake, QC | S2, S4–S8 | `28d1c93` |
 | T4 | Verification: npm test 1578/1578 pass (new real-ffmpeg narration window regression included), typecheck clean, build 71 files | S1–S8 | this commit |
-| T5 | Rerun the explainer video with intake/direction, research and per-scene QC | S9 | none |
+| T5 | Rerun the explainer video with intake/direction, research and per-scene QC | S9 | dropped by owner (L3), no video now |
 
 ## Log
 
@@ -101,4 +101,10 @@ Nose si usante o como usaste wan, o si falto tools para "ver el video" "verifica
 
 ```
 fix-all-then-video
+```
+
+### L3 — verbatim (owner redirect: no video now, plugin fixes continue)
+
+```
+y no haremos el video, estamos arreglando el plugin
 ```

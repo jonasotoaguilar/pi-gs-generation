@@ -186,6 +186,11 @@ function createHost(options: any = {}) {
     // The submit seam, so no test ever pushes a keystroke into a real terminal: it records whether
     // the editor still held the command the hand-off wrote.
     submitLogin: options.submitLogin ?? ((holds) => { submits.push(holds()); }),
+    ...(options.readVoices === undefined ? {} : { readVoices: options.readVoices }),
+    ...(options.voiceScopes === undefined ? {} : { voiceScopes: options.voiceScopes }),
+    ...(options.writeVoice === undefined ? {} : { writeVoice: options.writeVoice }),
+    ...(options.setSessionVoice === undefined ? {} : { setSessionVoice: options.setSessionVoice }),
+    ...(options.listVoices === undefined ? {} : { listVoices: options.listVoices }),
   };
 
   const ui = {
@@ -388,11 +393,12 @@ describe('the picker screen', () => {
     const lines = rows(component);
     assert.match(lines[0], /^╭─ Video generation · Text to speech/);
     assert.equal(lines[1], 'tts: ElevenLabs · session', 'the section header states the saved value and its scope');
-    assert.equal(lines[3], 'Piper · not installed');
-    assert.equal(lines[4], 'Azure · ready');
-    assert.equal(lines[5], 'ElevenLabs · ready');
-    assert.equal(lines[6], 'Google · unconfigured');
-    assert.equal(lines[8], '↑↓ move · enter install/configure · d make default · u use in session · esc back');
+    assert.equal(lines[2], 'voice: not chosen', 'the tts screen states the selected voice above the list');
+    assert.equal(lines[4], 'Piper · not installed');
+    assert.equal(lines[5], 'Azure · ready');
+    assert.equal(lines[6], 'ElevenLabs · ready');
+    assert.equal(lines[7], 'Google · unconfigured');
+    assert.equal(lines[9], '↑↓ move · enter install/configure · d make default · u use in session · esc back');
     assert.equal(lines.join('\n').includes('[global default]'), false, 'no row repeats a header fact');
     assert.equal(lines.join('\n').includes('[project default]'), false, 'no row repeats a header fact');
 
@@ -2792,5 +2798,172 @@ describe('the download panel answers the cancel key the host delivers', () => {
 
     closePanel(component);
     await pending;
+  });
+});
+
+describe('the ElevenLabs voice panel', () => {
+  const VOICE_LIST = Object.freeze([
+    Object.freeze({ id: 'voice-id-adam-not-drawn', name: 'Adam', category: 'premade', labels: Object.freeze({ accent: 'american', description: 'deep', gender: 'male' }) }),
+    Object.freeze({ id: 'voice-id-rachel-not-drawn', name: 'Rachel', category: 'premade', labels: Object.freeze({ accent: 'american', description: 'calm', gender: 'female' }) }),
+  ]);
+
+  function voiceHost(options: any = {}) {
+    const voiceState = {
+      voices: {} as Record<string, any>,
+      sessionVoices: {} as Record<string, any>,
+      writes: [],
+      sets: [],
+      listCalls: 0,
+      listImpl: options.listImpl ?? (async () => VOICE_LIST),
+    };
+    const host = createHost({
+      store: settingsStore({ global: { video: 'pexels', tts: 'elevenlabs', music: 'synth', engine: 'ffmpeg' } }),
+      states: { ...ALL_READY, piper: 'not installed' },
+      ...(options.hostOptions ?? {}),
+      readVoices: () => ({ ...voiceState.voices, ...voiceState.sessionVoices }),
+      voiceScopes: () => ({
+        ...(voiceState.voices.elevenlabs === undefined ? {} : { elevenlabs: 'global' }),
+        ...(voiceState.sessionVoices.elevenlabs === undefined ? {} : { elevenlabs: 'session' }),
+      }),
+      writeVoice: async (entry) => {
+        voiceState.writes.push(entry);
+        voiceState.voices[entry.provider] = entry.voice;
+        return entry;
+      },
+      setSessionVoice: (provider, voice) => {
+        voiceState.sets.push({ provider, voice });
+        voiceState.sessionVoices[provider] = voice;
+        return true;
+      },
+      listVoices: async (provider) => {
+        voiceState.listCalls += 1;
+        return voiceState.listImpl(provider);
+      },
+    });
+    return { host, voiceState };
+  }
+
+  async function openVoicePanel() {
+    const fx = voiceHost();
+    const opened = await openTtsSection(fx.host);
+    opened.component.handleInput(DOWN);
+    opened.component.handleInput(DOWN);
+    opened.component.handleInput(ENTER);
+    await waitFor(() => rows(opened.component).some((row) => row.startsWith('▸') || row.startsWith('Adam')), 'the voice list');
+    await settle();
+    return { ...fx, ...opened };
+  }
+
+  test('the tts screen states the voice above the list and enter on ready ElevenLabs opens the voice panel', async () => {
+    const { host, voiceState } = voiceHost();
+    const { pending, component } = await openTtsSection(host);
+    assert.equal(rows(component)[2], 'voice: not chosen');
+    component.handleInput(DOWN);
+    component.handleInput(DOWN);
+    component.handleInput(ENTER);
+    await settle();
+    component.render(100);
+    await settle();
+
+    assert.match(rows(component)[0], /^╭─ Video generation · Text to speech · Voice/);
+    assert.equal(rows(component)[1], 'tts: ElevenLabs · default');
+    assert.equal(rows(component)[2], 'voice: not chosen');
+    const list = rows(component);
+    assert.equal(list.includes('Adam · deep · american'), true);
+    assert.equal(list.includes('Rachel · calm · american'), true);
+    assert.equal(list.join('\n').includes('voice-id-adam-not-drawn'), false, 'no raw id is drawn');
+    assert.equal(list.includes('↑↓ move · enter save default · u use in session · esc back'), true);
+    assert.equal(voiceState.listCalls, 1);
+
+    component.handleInput(ESCAPE);
+    closePanel(component);
+    await pending;
+  });
+
+  test('enter selects a voice, saves it as default, excludes it from the list and keeps raw ids hidden', async () => {
+    const { host, voiceState, pending, component } = await openVoicePanel();
+    component.handleInput(ENTER);
+    await settle();
+    component.render(100);
+
+    assert.equal(voiceState.writes.length, 1);
+    assert.deepEqual(voiceState.writes[0], {
+      document: 'global',
+      provider: 'elevenlabs',
+      voice: { id: 'voice-id-adam-not-drawn', name: 'Adam', descriptor: 'deep · american' },
+    });
+    assert.equal(rows(component)[0].startsWith('╭─ Video generation · Text to speech'), true, 'back on the option screen');
+    assert.equal(rows(component)[1], 'tts: ElevenLabs · default');
+    assert.equal(rows(component)[2], 'voice: Adam · deep · american · default');
+
+    // Reopen: the selected voice is stated in the header and no longer offered in the list.
+    component.handleInput(ENTER);
+    await settle();
+    component.render(100);
+    const reopened = rows(component);
+    assert.equal(reopened[2], 'voice: Adam · deep · american · default');
+    assert.equal(reopened.some((row) => row.startsWith('Adam')), false, 'the current voice is not listed');
+    assert.equal(reopened.includes('Rachel · calm · american'), true);
+
+    // esc goes back to the option screen without closing the panel.
+    component.handleInput(ESCAPE);
+    assert.equal(rows(component)[0].startsWith('╭─ Video generation · Text to speech'), true);
+    closePanel(component);
+    await pending;
+  });
+
+  test('u keeps the highlighted voice for this session only', async () => {
+    const { host, voiceState, pending, component } = await openVoicePanel();
+    component.handleInput('u');
+    await settle();
+    component.render(100);
+    assert.equal(voiceState.writes.length, 0, 'no document write');
+    assert.equal(voiceState.sets.length, 1);
+    assert.equal(voiceState.sets[0].voice.name, 'Adam');
+    assert.equal(rows(component)[2], 'voice: Adam · deep · american · session');
+    closePanel(component);
+    await pending;
+  });
+
+  test('the panel paints loading, an empty catalog and a refusal as one row each', async () => {
+    let release;
+    const { host } = voiceHost({ listImpl: () => new Promise((resolve) => { release = () => resolve(VOICE_LIST); }) });
+    const opened = await openTtsSection(host);
+    opened.component.handleInput(DOWN);
+    opened.component.handleInput(DOWN);
+    opened.component.handleInput(ENTER);
+    assert.equal(rows(opened.component).includes('loading voices…'), true);
+    release();
+    await settle();
+    opened.component.render(100);
+    assert.equal(rows(opened.component).includes('Adam · deep · american'), true);
+    opened.component.handleInput(ESCAPE);
+    closePanel(opened.component);
+    await opened.pending;
+
+    const empty = voiceHost({ listImpl: async () => [] });
+    const emptyOpened = await openTtsSection(empty.host);
+    emptyOpened.component.handleInput(DOWN);
+    emptyOpened.component.handleInput(DOWN);
+    emptyOpened.component.handleInput(ENTER);
+    await settle();
+    emptyOpened.component.render(100);
+    assert.equal(rows(emptyOpened.component).includes('No voices in this account.'), true);
+    emptyOpened.component.handleInput(ESCAPE);
+    closePanel(emptyOpened.component);
+    await emptyOpened.pending;
+
+    const failing = voiceHost({ listImpl: async () => { throw new Error('boom'); } });
+    const failedOpened = await openTtsSection(failing.host);
+    failedOpened.component.handleInput(DOWN);
+    failedOpened.component.handleInput(DOWN);
+    failedOpened.component.handleInput(ENTER);
+    await settle();
+    failedOpened.component.render(100);
+    assert.equal(rows(failedOpened.component).includes('The voices could not be listed; press esc and try again.'), true);
+    failedOpened.component.handleInput(ESCAPE);
+    assert.equal(rows(failedOpened.component)[0].startsWith('╭─ Video generation · Text to speech'), true);
+    closePanel(failedOpened.component);
+    await failedOpened.pending;
   });
 });

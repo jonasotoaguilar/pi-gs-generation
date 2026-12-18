@@ -110,6 +110,7 @@ const { createRunner } = require('./runner.ts');
 const { videoRoots } = require('./roots.ts');
 const { SECTIONS } = require('./sections.ts');
 const settings = require('./settings.ts');
+const voiceCatalog = require('./voices.ts');
 const wanCatalog = require('./wan/catalog.ts');
 const wanEngine = require('./wan/engine.ts');
 const wanInstall = require('./wan/install.ts');
@@ -164,6 +165,14 @@ const SEPARATOR = ' · ';
 // `describeGpu`'s own sentence.
 const NOT_CHOSEN = 'not chosen';
 const GPU_LABEL = 'gpu: ';
+const VOICE_LABEL = 'voice: ';
+const VOICES_LOADING = 'loading voices…';
+const VOICES_EMPTY = 'No voices in this account.';
+const VOICES_ONLY_ONE = 'No other voices in this account.';
+const VOICES_FAILED = 'The voices could not be listed; press esc and try again.';
+// The ElevenLabs option id whose voice the tts section configures. Other providers keep their own
+// voice rules (Piper's installed ids, named Azure/Google patterns).
+const VOICE_PROVIDER = 'elevenlabs';
 
 // The one login hand-off: Pi's own command, prefilled into the input slot and submitted.
 const LOGIN_COMMAND = '/login ';
@@ -185,6 +194,12 @@ const LEGENDS = Object.freeze({
     Object.freeze({ key: '↑↓', text: '↑↓ move', short: '↑↓', priority: 60 }),
     Object.freeze({ key: 'enter', text: 'enter install/configure', short: 'enter', priority: 50 }),
     Object.freeze({ key: 'd', text: 'd make default', short: 'd default', priority: 40 }),
+    Object.freeze({ key: 'u', text: 'u use in session', short: 'u session', priority: 30 }),
+    Object.freeze({ key: 'esc', text: 'esc back', short: 'esc back', priority: 70 }),
+  ]),
+  voice: Object.freeze([
+    Object.freeze({ key: '↑↓', text: '↑↓ move', short: '↑↓', priority: 60 }),
+    Object.freeze({ key: 'enter', text: 'enter save default', short: 'enter', priority: 50 }),
     Object.freeze({ key: 'u', text: 'u use in session', short: 'u session', priority: 30 }),
     Object.freeze({ key: 'esc', text: 'esc back', short: 'esc back', priority: 70 }),
   ]),
@@ -288,6 +303,9 @@ const MESSAGES = Object.freeze({
   global_saved: (key, label) => `Saved ${key} = ${label} as the default.`,
   session_saved: (key, label) => `Using ${key} = ${label} in this session.`,
   write_failed: 'The default could not be saved; nothing was changed.',
+  voice_saved: (name) => `Saved the ElevenLabs voice ${name} as the default.`,
+  voice_session_saved: (name) => `Using the ElevenLabs voice ${name} in this session.`,
+  voice_write_failed: 'The voice could not be saved; nothing was changed.',
   // The first run writes one section at a time and stops at the first refusal, so the sections before
   // it ARE stored. This sentence is the `d`/`s` one above with the truth it cannot state there.
   first_run_write_failed: 'The first-run default could not be saved for every section; some sections may already have a default stored.',
@@ -350,6 +368,29 @@ function reloadSettings(session) {
   } catch {
     return false;
   }
+}
+
+// The stored voices and their scopes, re-read into the session after a selection (or at mount). A
+// reader that throws keeps the map already shown, never a guessed entry.
+function reloadVoices(session) {
+  try {
+    const voices = typeof session.deps.readVoices === 'function' ? session.deps.readVoices() : {};
+    const scopes = typeof session.deps.voiceScopes === 'function' ? session.deps.voiceScopes() : {};
+    session.voices = isPlainObject(voices) ? voices : {};
+    session.voiceScopes = isPlainObject(scopes) ? scopes : {};
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function selectedVoiceOf(session, provider = VOICE_PROVIDER) {
+  return isPlainObject(session.voices) ? voiceCatalog.normalizeStoredVoice(session.voices[provider]) : null;
+}
+
+function voiceScopeOf(session, provider = VOICE_PROVIDER) {
+  const scope = isPlainObject(session.voiceScopes) ? session.voiceScopes[provider] : null;
+  return scope === 'global' || scope === 'session' ? scope : null;
 }
 
 // The scope that supplied a section's stored value, or `null` when the host cannot say. It is
@@ -611,6 +652,23 @@ function savedRowParts(session, section) {
     return parts;
   }
   parts.push(['value', option.label]);
+  if (scope !== null) parts.push(['label', SEPARATOR], ['label', scopeWord(scope)]);
+  return parts;
+}
+
+// The voice line the tts screen owes above its list: the selected voice's human name and descriptor
+// (never its id) and the scope that supplies it, or `not chosen` when nothing is stored. It is drawn
+// from stored data only, so a frame never waits on the network.
+function voiceRowParts(session) {
+  const voice = selectedVoiceOf(session);
+  const parts = [['label', VOICE_LABEL]];
+  if (voice === null) {
+    parts.push(['value', NOT_CHOSEN]);
+    return parts;
+  }
+  const name = voice.descriptor === '' ? voice.name : `${voice.name}${SEPARATOR}${voice.descriptor}`;
+  parts.push(['value', name]);
+  const scope = voiceScopeOf(session);
   if (scope !== null) parts.push(['label', SEPARATOR], ['label', scopeWord(scope)]);
   return parts;
 }
@@ -891,7 +949,7 @@ async function configureOption(session, section, option, repaint) {
 }
 
 function createPicker({ session, tui, theme, keybindings, done, rowsAvailable }) {
-  const view = { screen: 'sections', section: 0, index: 0, busy: false, closed: false };
+  const view = { screen: 'sections', section: 0, index: 0, busy: false, closed: false, voiceLoading: false, voiceReturnIndex: 0 };
   let started = false;
 
   function invalidate() {
@@ -920,6 +978,80 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
     return currentSection().options[view.index];
   }
 
+  // The catalog voices a person can pick right now: the selected voice is already stated in the
+  // header and is NOT listed here, so it can never be selected twice.
+  function listedVoices() {
+    const catalog = Array.isArray(session.voiceCatalog) ? session.voiceCatalog : [];
+    const selected = selectedVoiceOf(session);
+    const selectedId = selected === null ? '' : selected.id;
+    return catalog.filter((voice) => isPlainObject(voice) && typeof voice.id === 'string' && voice.id !== selectedId);
+  }
+
+  function openVoiceScreen() {
+    view.voiceReturnIndex = view.index;
+    view.screen = 'voice';
+    view.index = 0;
+    session.refusal = null;
+    session.voiceError = null;
+    if (session.voiceCatalog !== null) {
+      invalidate();
+      return;
+    }
+    if (typeof session.deps.listVoices !== 'function') {
+      session.voiceError = VOICES_FAILED;
+      invalidate();
+      return;
+    }
+    view.voiceLoading = true;
+    invalidate();
+    void (async () => {
+      try {
+        const listed = await session.deps.listVoices(VOICE_PROVIDER);
+        session.voiceCatalog = Array.isArray(listed) ? listed : [];
+      } catch (error) {
+        session.voiceCatalog = null;
+        session.voiceError = error instanceof WorkspaceError ? error.message : VOICES_FAILED;
+      } finally {
+        view.voiceLoading = false;
+        invalidate();
+      }
+    })();
+  }
+
+  function chooseVoiceAt(index, scope) {
+    const voice = listedVoices()[index];
+    const stored = voiceCatalog.storedVoiceOf(voice);
+    if (stored === null) return;
+    act(async () => {
+      try {
+        if (scope === 'session') {
+          const saved = typeof session.deps.setSessionVoice === 'function'
+            ? await session.deps.setSessionVoice(VOICE_PROVIDER, stored)
+            : false;
+          if (saved === false) {
+            session.refusal = MESSAGES.voice_write_failed;
+            return;
+          }
+          reloadVoices(session);
+          notifyWithoutPanel(session, MESSAGES.voice_session_saved(stored.name));
+        } else {
+          if (typeof session.deps.writeVoice !== 'function') {
+            session.refusal = MESSAGES.voice_write_failed;
+            return;
+          }
+          await session.deps.writeVoice({ document: 'global', provider: VOICE_PROVIDER, voice: stored });
+          reloadVoices(session);
+          notifyWithoutPanel(session, MESSAGES.voice_saved(stored.name));
+        }
+        view.screen = 'options';
+        view.index = view.voiceReturnIndex;
+        session.voiceError = null;
+      } catch (error) {
+        session.refusal = error instanceof WorkspaceError ? error.message : MESSAGES.voice_write_failed;
+      }
+    });
+  }
+
   // One action at a time: a key arriving while a write or an install is in flight is dropped
   // rather than racing the first one, and the frame is repainted when the action ends.
   function act(task) {
@@ -935,7 +1067,11 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
   }
 
   function move(delta) {
-    const count = view.screen === 'sections' ? SECTIONS.length : currentSection().options.length;
+    let count;
+    if (view.screen === 'sections') count = SECTIONS.length;
+    else if (view.screen === 'voice') count = listedVoices().length;
+    else count = currentSection().options.length;
+    if (count <= 0) return;
     view.index = (view.index + delta + count) % count;
     invalidate();
   }
@@ -949,6 +1085,7 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
 
   function title() {
     if (view.screen === 'sections') return `${PANEL_TITLE} · ${SECTIONS.length} sections`;
+    if (view.screen === 'voice') return `${PANEL_TITLE} · ${currentSection().label} · Voice`;
     return `${PANEL_TITLE} · ${currentSection().label}`;
   }
 
@@ -1002,7 +1139,23 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
     if (view.screen === 'sections') {
       return SECTIONS.map((section) => ({ parts: sectionRowParts(session, section) }));
     }
-    return currentSection().options.map((option) => ({ parts: optionRowParts(session, option) }));
+    if (view.screen === 'voice') {
+      if (view.voiceLoading) return [{ parts: [['label', VOICES_LOADING]] }];
+      if (session.voiceError !== null) return [{ parts: [['warning', session.voiceError]] }];
+      const voices = listedVoices();
+      if (voices.length === 0) {
+        const catalog = Array.isArray(session.voiceCatalog) ? session.voiceCatalog : [];
+        return [{ parts: [['label', catalog.length === 0 ? VOICES_EMPTY : VOICES_ONLY_ONE]] }];
+      }
+      return voices.map((voice) => {
+        const descriptor = voiceCatalog.voiceDescriptor(voice);
+        const parts = [['value', voice.name]];
+        if (descriptor !== '') parts.push(['label', SEPARATOR], ['label', descriptor]);
+        return { parts };
+      });
+    }
+    const rows = currentSection().options.map((option) => ({ parts: optionRowParts(session, option) }));
+    return rows;
   }
 
   // The header lines above the list: one per section with its saved default and that default's
@@ -1014,7 +1167,12 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
       if (session.gpuLine !== null) rows.push([['label', GPU_LABEL], ['value', session.gpuLine]]);
       return rows;
     }
-    return [savedRowParts(session, currentSection())];
+    if (view.screen === 'voice') {
+      return [savedRowParts(session, currentSection()), voiceRowParts(session)];
+    }
+    const rows = [savedRowParts(session, currentSection())];
+    if (currentSection().id === 'tts') rows.push(voiceRowParts(session));
+    return rows;
   }
 
   // The rows this host can give a bottom-anchored overlay, or the finite default when it cannot say.
@@ -1074,7 +1232,17 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
       invalidate();
       return;
     }
+    if (view.screen === 'voice') {
+      chooseVoiceAt(view.index, 'global');
+      return;
+    }
     const option = currentOption();
+    // A ready ElevenLabs option has one configurable thing its own key needs: the account voice.
+    // `enter` opens the voice panel; the option itself is already ready and stays as it is.
+    if (currentSection().id === 'tts' && option.id === VOICE_PROVIDER && stateOfOption(session, option) === 'ready') {
+      openVoiceScreen();
+      return;
+    }
     // The input slot the login command goes into lives BEHIND this panel, so the panel closes
     // first and the hand-off is the last thing this key does. A host with no editor keeps the panel
     // and the shipped sentence instead.
@@ -1094,6 +1262,13 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
     if (isReleaseEvent(data)) return;
     const action = resolveAction(keybindings, data);
     if (action === 'cancel') {
+      if (view.screen === 'voice') {
+        view.screen = 'options';
+        view.index = view.voiceReturnIndex;
+        session.refusal = null;
+        invalidate();
+        return;
+      }
       if (view.screen === 'options') {
         view.screen = 'sections';
         view.index = view.section;
@@ -1115,6 +1290,13 @@ function createPicker({ session, tui, theme, keybindings, done, rowsAvailable })
     }
     if (action === 'confirm') {
       enter();
+      return;
+    }
+    // On the voice screen `u` keeps the highlighted voice for this session only, exactly like the
+    // section rows; `d` and `enter` both save the default.
+    if (view.screen === 'voice') {
+      if (action === 'session') chooseVoiceAt(view.index, 'session');
+      else if (action === 'default') chooseVoiceAt(view.index, 'global');
       return;
     }
     // The two default keys belong to an option row: on the section screen there is no option to
@@ -1498,6 +1680,15 @@ function createVideoCommandDeps({ ctx, pi, env = process.env, resolveEngine }: C
     }),
     writeSetting: (entry) => settings.writeVideoSetting({ ...entry, ctx: live, env }),
     setSession: (key, value) => settings.setSessionVideoSetting(live, key, value),
+    readVoices: () => settings.readVideoVoices({ ctx: live, env }),
+    voiceScopes: () => settings.readVideoVoiceScopes({ ctx: live, env }),
+    writeVoice: (entry) => settings.writeVideoVoice({ ...entry, ctx: live, env }),
+    setSessionVoice: (provider, voice) => settings.setSessionVideoVoice(live, provider, voice),
+    listVoices: async (provider) => {
+      if (provider !== VOICE_PROVIDER) return [];
+      const key = await auth.serviceKey(live.modelRegistry, VOICE_PROVIDER);
+      return voiceCatalog.listElevenLabsVoices({ key, fetch: globalThis.fetch });
+    },
     // The panel's own probe: OFFLINE, so the HyperFrames branch asks its doctor not to fetch the
     // package. The tools keep calling `readiness.probe(optionId)` with no second argument.
     probe: (optionId) => readiness.probe(optionId, { offline: true }),
@@ -1543,7 +1734,13 @@ async function runVideoGenerationCommand(options: CommandOptions = {}) {
     gpuLine: null,
     // The last refusal an `enter` raised, drawn under the list.
     refusal: null,
+    // The chosen voice per provider, its scope, and the catalog once the voice screen listed it.
+    voices: {},
+    voiceScopes: {},
+    voiceCatalog: null,
+    voiceError: null,
   };
+  reloadVoices(session);
 
   // The panel is mounted FIRST: nothing is probed, written or awaited before the person can read
   // it, and a probe that never answers costs a row its word instead of costing the panel its frame.
