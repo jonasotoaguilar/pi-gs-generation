@@ -7,7 +7,7 @@ Read when: sourcing pictures/clips, importing own media, generating stills, usin
 | Source | Route | Rights / limits |
 | --- | --- | --- |
 | Own app photos/screenshots/footage | `video_assets({operation:'file_import', slug, path})` | Person's own; manifest records digest/name/size, claims no licence/author/provider. Keep real capture; never send product screenshot to a video model as generation input |
-| Generated stills | Read [skills/image-generation/SKILL.md](../../image-generation/SKILL.md) first (own gate), call `tools.image_generate({prompt, saveDir})`, then `file_import` the saved file | Follow image skill prompt/style/ratio/licence rules; local `seed`/`size` only (hosted ignores); no readable text/logos in generated pixels |
+| Generated stills | Read [stills-generation.md](stills-generation.md) first (video stills; standalone raster assets use [skills/image-generation/SKILL.md](../../image-generation/SKILL.md)), call `tools.image_generate({prompt, saveDir?, ...})` in codemode, then `file_import` the saved file | Video frame rules in stills-generation.md; local `seed`/`size` only (hosted ignores); no readable text/logos in generated pixels |
 | Stock Pexels/Pixabay | `stock_search`, then `stock_fetch` with candidate unchanged | Provider licence/author/page recorded; free stock terms apply; only when `video` section is Pexels/Pixabay |
 | Local Wan clips | `video_generate` with confirmation | Only when `video` section is a Wan entry; hero beats only; no licence/author claim; stock↔Wan exclusive |
 
@@ -16,10 +16,9 @@ Read when: sourcing pictures/clips, importing own media, generating stills, usin
 
 ## Generated stills
 
-- Read image skill before `image_generate`; it owns prompt, style/direction, references and contract.
-- Prompt for video frame ratio/crop headroom (slightly wider/taller when motion/crop planned); state subject, action, setting, light, style; visible cause over mood words; keep consistent style/palette/character descriptors.
-- No baked titles, captions, signs, UI words or logos: add text in compose/HTML so localization/contrast checks work. A generated interface is an illustration, not a real screenshot; import real app captures for product.
-- Save generated image, then `file_import`. Record prompt/style/seed only for reproduce/edit/project ([reproducibility.md](reproducibility.md)).
+- Read [stills-generation.md](stills-generation.md) first: it owns the video-frame tool contract, shot planning, composition/safe zones, cross-scene consistency, prompt structure, failure→fix table and when not to generate. Standalone raster assets stay with the `image-generation` skill.
+- Frame ratio/crop headroom, calm areas where captions/titles go, no baked titles/captions/signs/UI words/logos, no camera instructions in a still; a generated interface is an illustration, not a real screenshot — import real app captures for product.
+- Save the generated image, look at it, then `file_import`. Record prompt/style/seed only for reproduce/edit/project ([reproducibility.md](reproducibility.md)).
 
 ## Stock
 
@@ -28,6 +27,7 @@ Read when: sourcing pictures/clips, importing own media, generating stills, usin
 - Orientation: `16:9`/`21:9` landscape (crop 21:9), `9:16` portrait, `1:1` square, `4:5` portrait. Pexels filters all three; Pixabay images horizontal/vertical only, videos no orientation — filter width/height yourself.
 - Choose: duration covers segment + in-point; width/height ≥ target frame; read licence/licenceUrl/author/bytes. One pick per segment; share only a real repeat.
 - `stock_fetch` downloads candidate unchanged (≤64 MiB) and records digest/source/licence/licenceUrl/author/size/duration in `assets.json` under stable `<kind>-<NN><ext>`. Pass candidate exactly as returned.
+- Licences are the providers' own named ones: **Pexels License** (`https://www.pexels.com/license/`) and **Pixabay Content License** (`https://pixabay.com/service/license/`); both are free stock terms, no resale of unaltered copies. The download is the best usable rendition: Pexels video's largest `video/mp4` (photo original or `large2x`/`large`), Pixabay video's `large` (photo `largeImageURL`/`webformatURL`).
 - Refusals (missing/wrong key, 403, 429, 5xx, non-https/host, oversize, redirect) reported verbatim and stop; no retry with another provider or generation. Licence/author stay with file wherever published.
 
 ## Own media and fit

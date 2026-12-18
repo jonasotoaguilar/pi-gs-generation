@@ -31,8 +31,8 @@ const path = require('node:path');
 const SKILL_FILE = 'SKILL.md';
 
 const MESSAGES = Object.freeze({
-  read_first: (tool, skillPath) =>
-    `Blocked: \`${tool}\` does nothing until its skill is read. Read \`${skillPath}\` with the \`read\` tool, then call it again. Nothing was run.`,
+  read_first: (tool, paths) =>
+    `Blocked: \`${tool}\` does nothing until its skill is read. Read ${paths.map((entry) => `\`${entry}\``).join(' or ')} with the \`read\` tool, then call it again. Nothing was run.`,
 });
 
 function asObject(value) {
@@ -62,6 +62,21 @@ function isSkillRead(skill, readPath, cwd) {
   }
 }
 
+// An additional accepted read: one package-relative file (for example the video skill's own stills
+// reference) whose trailing path components match the file the agent read, wherever the package is
+// installed. The spelling is normalized to '/' so a Windows absolute path matches too.
+function isListedRead(reference, readPath, cwd) {
+  try {
+    const entry = nonEmptyString(reference).replace(/\\/g, '/').replace(/^\.\//, '');
+    if (entry === '' || nonEmptyString(readPath) === '') return false;
+    const resolved = path.resolve(nonEmptyString(cwd) ? cwd : '.', expandHome(readPath));
+    const normalized = resolved.split(path.sep).join('/');
+    return normalized === entry || normalized.endsWith(`/${entry}`);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One entry's gate. `options.skill` is the ONE skill this entry owns and `options.tools` the tool
  * names it guards — so two entries never open each other's gate, and the video slice's two tools
@@ -73,9 +88,16 @@ function registerSkillGate(pi, options) {
   const settings = asObject(options);
   const skill = nonEmptyString(settings.skill);
   const tools = Array.isArray(settings.tools) ? settings.tools.map(nonEmptyString).filter((name) => name !== '') : [];
+  // Additional files whose read also opens this gate (a companion reference owned by the same
+  // package, e.g. the video skill's stills reference for image_generate).
+  const references = Array.isArray(settings.references)
+    ? settings.references.map(nonEmptyString).filter((entry) => entry !== '')
+    : [];
   if (typeof host.on !== 'function' || skill === '' || tools.length === 0) return false;
-  // The path the refusal names: the skill's own file as this package installs it.
+  // The paths the refusal names: the skill's own file as this package installs it, plus any
+  // companion references that also open it.
   const skillPath = `skills/${skill}/${SKILL_FILE}`;
+  const acceptedPaths = [skillPath, ...references];
   let session = null;
   // Built on first use and dropped by either session boundary: no state outlives the session that
   // built it, and a stale unlock never carries into the next one.
@@ -90,7 +112,9 @@ function registerSkillGate(pi, options) {
       const input = asObject(result.input);
       if (typeof input.path !== 'string') return undefined;
       const cwd = typeof asObject(ctx).cwd === 'string' ? asObject(ctx).cwd : undefined;
-      if (isSkillRead(skill, input.path, cwd)) stateOf().read = true;
+      if (isSkillRead(skill, input.path, cwd) || references.some((entry) => isListedRead(entry, input.path, cwd))) {
+        stateOf().read = true;
+      }
     } catch {
       // A read is never failed by a gate rule.
     }
@@ -102,7 +126,7 @@ function registerSkillGate(pi, options) {
       const tool = nonEmptyString(call.toolName);
       if (tool === '' || tools.includes(tool) === false) return undefined;
       if (stateOf().read) return undefined;
-      return { block: true, reason: MESSAGES.read_first(tool, skillPath) };
+      return { block: true, reason: MESSAGES.read_first(tool, acceptedPaths) };
     } catch {
       // A call is never blocked by a gate that could not read the event.
       return undefined;
@@ -130,6 +154,7 @@ function registerSkillGate(pi, options) {
 
 module.exports = {
   MESSAGES,
+  isListedRead,
   isSkillRead,
   registerSkillGate,
 };

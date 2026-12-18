@@ -16,6 +16,7 @@ const { loadExtension } = require('../fixtures/load-extension.ts');
 
 const IMAGE_SKILL = 'skills/image-generation/SKILL.md';
 const VIDEO_SKILL = 'skills/video-generation/SKILL.md';
+const VIDEO_STILLS = 'skills/video-generation/references/stills-generation.md';
 const CWD = '/repo';
 
 function handlersFor(loaded, event) {
@@ -55,6 +56,7 @@ test('an image call before the skill was read is blocked and names the file to r
   assert.ok(refusal, 'the call is refused, not run');
   assert.match(refusal.reason, /image_generate/, 'the reason names the tool');
   assert.match(refusal.reason, /skills\/image-generation\/SKILL\.md/, 'and the exact file to read');
+  assert.match(refusal.reason, /skills\/video-generation\/references\/stills-generation\.md/, 'and the video stills reference as the alternative for video work');
   assert.match(refusal.reason, /read/i, 'and says it is a read that opens the gate');
   assert.match(refusal.reason, /Nothing was run\./, 'and that nothing happened');
 });
@@ -100,4 +102,15 @@ test('a read outside the skill file never opens the gate', async () => {
     await readFile(loaded, path);
     assert.ok(await callTool(loaded, 'image_generate'), `${path} is not the skill`);
   }
+});
+
+test('reading the video stills reference opens the image gate only', async () => {
+  const loaded = await loadExtension({});
+  // A failed read of the reference settles nothing.
+  await readFile(loaded, VIDEO_STILLS, { isError: true });
+  assert.ok(await callTool(loaded, 'image_generate'), 'a failed read is not a read');
+  await readFile(loaded, `/elsewhere/${VIDEO_STILLS}`);
+  assert.equal(await callTool(loaded, 'image_generate'), null, 'the video stills reference opens the image gate');
+  assert.ok(await callTool(loaded, 'video_assets'), 'the video tools keep their own SKILL.md gate');
+  assert.ok(await callTool(loaded, 'video_compose'), 'and their own skill was not read');
 });

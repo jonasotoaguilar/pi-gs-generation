@@ -144,7 +144,11 @@ function registerImageGeneration(pi: ImageHost) {
   // other piece here, a gate that cannot load costs the refusal and never the tool.
   if (toolRegistered) {
     try {
-      libRequire("skill-gate/register.js").registerSkillGate(pi, { skill: "image-generation", tools: ["image_generate"] });
+      libRequire("skill-gate/register.js").registerSkillGate(pi, {
+        skill: "image-generation",
+        tools: ["image_generate"],
+        references: ["skills/video-generation/references/stills-generation.md"],
+      });
     } catch {
       // An unloadable gate module leaves the tool serving as it did before.
     }
