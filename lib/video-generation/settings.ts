@@ -54,11 +54,16 @@ const path = require('node:path');
 const { WorkspaceError } = require('./errors.ts');
 const shared = require('../shared/settings-document.ts');
 const { isOption, sectionIds } = require('./sections.ts');
+const { normalizeStoredVoice } = require('./voices.ts');
 
 const { DOCUMENT_NAMES } = shared;
 
 const NAMESPACE = 'videoGeneration';
 const SETTING_KEYS = sectionIds;
+// The chosen narration voice per provider lives beside the section keys in the same block, as ONE
+// object keyed by provider (`{ elevenlabs: { id, name, descriptor } }`). It is not a section option,
+// so the section validation above never accepts it as one and blockFrom() never exposes it there.
+const VOICES_KEY = 'ttsVoices';
 
 const MESSAGES = Object.freeze({
   invalid_document: 'The video settings target must be `global` or `project`.',
@@ -68,6 +73,7 @@ const MESSAGES = Object.freeze({
   untrusted_project: 'The project video settings document is used only when Pi trusts this project.',
   symlink_refused: 'The project video settings path resolves outside the project, so it was not written.',
   write_failed: 'The video settings document could not be written; the previous document is unchanged.',
+  invalid_voice: 'That voice is not a usable voice entry.',
 });
 
 function refuse(code) {
@@ -151,6 +157,7 @@ type SettingsReadOptions = { pi?: any; ctx?: any; env?: NodeJS.ProcessEnv; fs?: 
 
 // The write takes the same host seams plus the one key and its option value.
 type SettingsWriteOptions = SettingsReadOptions & { document?: string; key?: string; value?: string };
+type VoiceWriteOptions = SettingsReadOptions & { document?: string; provider?: string; voice?: any };
 
 function readFromDocuments({ env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
   // ONE document: the base default. A project document is not a scope any more (odd/tasks/
@@ -201,6 +208,92 @@ function sessionVideoSettings(ctx) {
 function clearSessionVideoSettings(ctx) {
   const sessionKey = sessionKeyOf(ctx);
   return sessionKey === '' ? false : sessionOverrides.delete(sessionKey);
+}
+
+// THE SESSION'S VOICE OVERRIDES — the same in-process lifetime as the section override, keyed by Pi's
+// session id, so `u` on a voice never writes a settings document.
+const sessionVoiceOverrides = new Map();
+
+function globalVoicesFrom(raw) {
+  const block = raw && raw[NAMESPACE];
+  const map = isPlainObject(block) && isPlainObject(block[VOICES_KEY]) ? block[VOICES_KEY] : {};
+  const result = {};
+  for (const provider of Object.keys(map)) {
+    const voice = normalizeStoredVoice(map[provider]);
+    if (voice !== null) result[provider] = voice;
+  }
+  return result;
+}
+
+function sessionVideoVoices(ctx) {
+  const sessionKey = sessionKeyOf(ctx);
+  if (sessionKey === '') return {};
+  const stored = sessionVoiceOverrides.get(sessionKey) ?? {};
+  const result = {};
+  for (const provider of Object.keys(stored)) {
+    const voice = normalizeStoredVoice(stored[provider]);
+    if (voice !== null) result[provider] = voice;
+  }
+  return result;
+}
+
+function readVideoVoices({ ctx, env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
+  let global = {};
+  try {
+    global = globalVoicesFrom(readRawDocument(documentPath({ document: 'global', env }), fsImpl));
+  } catch {
+    global = {};
+  }
+  return { ...global, ...sessionVideoVoices(ctx) };
+}
+
+function readVideoVoiceScopes({ ctx, env, fs: fsImpl = fs }: SettingsReadOptions = {}) {
+  const scopes = {};
+  let global = {};
+  try {
+    global = globalVoicesFrom(readRawDocument(documentPath({ document: 'global', env }), fsImpl));
+  } catch {
+    global = {};
+  }
+  for (const provider of Object.keys(global)) scopes[provider] = 'global';
+  const session = sessionVideoVoices(ctx);
+  for (const provider of Object.keys(session)) scopes[provider] = 'session';
+  return scopes;
+}
+
+function setSessionVideoVoice(ctx, provider, voice) {
+  if (typeof provider !== 'string' || provider.trim() === '') refuse('invalid_key');
+  const normalized = normalizeStoredVoice(voice);
+  if (normalized === null) refuse('invalid_voice');
+  const sessionKey = sessionKeyOf(ctx);
+  if (sessionKey === '') return false;
+  const current = sessionVoiceOverrides.get(sessionKey) ?? {};
+  sessionVoiceOverrides.set(sessionKey, { ...current, [provider]: normalized });
+  return true;
+}
+
+function writeVideoVoice({ document = 'global', provider, voice, ctx, env, fs: fsImpl = fs }: VoiceWriteOptions = {}) {
+  if (!DOCUMENT_NAMES.includes(document)) refuse('invalid_document');
+  if (typeof provider !== 'string' || provider.trim() === '') refuse('invalid_key');
+  const normalized = normalizeStoredVoice(voice);
+  if (normalized === null) refuse('invalid_voice');
+  if (document === 'project' && !projectTrusted(ctx)) refuse('untrusted_project');
+
+  const file = documentPath({ document, ctx, env });
+  if (document === 'project') assertProjectWriteTarget(ctx, file, fsImpl);
+  const text = readTextForWrite(file, fsImpl);
+  let current = {};
+  if (text.trim().length > 0) {
+    try {
+      current = globalVoicesFrom(JSON.parse(text));
+    } catch {
+      fail();
+    }
+  }
+  const merged = { ...current, [provider]: normalized };
+  const next = spliceSetting(text, VOICES_KEY, merged);
+  writeTextAtomic(file, next, fsImpl);
+  return { document, path: file, provider, voice: normalized };
 }
 
 // Pi's own snapshot of the settings block, or `null` when this host offers none it can answer.
@@ -487,11 +580,17 @@ function writeVideoSetting({ document = 'global', key, value, ctx, env, fs: fsIm
 module.exports = {
   NAMESPACE,
   SETTING_KEYS,
+  VOICES_KEY,
   clearSessionVideoSettings,
   documentPath,
   readVideoSettingScopes,
   readVideoSettings,
+  readVideoVoiceScopes,
+  readVideoVoices,
   sessionVideoSettings,
+  sessionVideoVoices,
   setSessionVideoSetting,
+  setSessionVideoVoice,
   writeVideoSetting,
+  writeVideoVoice,
 };
