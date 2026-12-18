@@ -265,7 +265,11 @@ function mixGraph(mix) {
     chains.push(`${inputs}amix=inputs=${mix.narration.length}:normalize=0:dropout_transition=0[bus]`);
   }
   if (mix.narration.length > 0) {
-    chains.push(`[bus]apad=whole_dur=${padTo},atrim=end_sample=${samples},asetpts=N/SR/TB[narration]`);
+    // A filter output is consumed once: when the music needs a duck key, one asplit gives the duck
+    // its own copy and leaves the other for the final mix. Reusing [narration] twice silently keeps
+    // only the first clip's samples through the second consumer.
+    const tap = mix.music ? ',asplit=2[narration][duckkey]' : '[narration]';
+    chains.push(`[bus]apad=whole_dur=${padTo},atrim=end_sample=${samples},asetpts=N/SR/TB${tap}`);
   }
 
   if (mix.music) {
@@ -284,7 +288,7 @@ function mixGraph(mix) {
   if (mix.music && mix.narration.length > 0) {
     const { duckDb, attackMs, releaseMs } = mix.music.ducking;
     chains.push(
-      `[music][narration]sidechaincompress=threshold=${duckThreshold(duckDb)}:ratio=${SIDECHAIN_RATIO}`
+      `[music][duckkey]sidechaincompress=threshold=${duckThreshold(duckDb)}:ratio=${SIDECHAIN_RATIO}`
         + `:attack=${num(attackMs)}:release=${num(releaseMs)}:makeup=1[ducked]`,
     );
     chains.push('[ducked][narration]amix=inputs=2:normalize=0:dropout_transition=0[mixed]');
