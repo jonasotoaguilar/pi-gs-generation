@@ -88,7 +88,8 @@ const { preflight } = require('./resolve.ts');
 const { videoRoots } = require('./roots.ts');
 const { createRunner } = require('./runner.ts');
 const { sectionIds } = require('./sections.ts');
-const { readVideoSettings, writeVideoSetting } = require('./settings.ts');
+const { readVideoSettings, readVideoVoices, writeVideoSetting, writeVideoVoice } = require('./settings.ts');
+const voices = require('./voices.ts');
 const stock = require('./stock.ts');
 const { openWorkspace, validateSlug } = require('./workspace.ts');
 const wanEngine = require('./wan/engine.ts');
@@ -232,7 +233,7 @@ const QUERY_DESCRIPTION = 'What to search for, in words.';
 const ORIENTATION_DESCRIPTION = 'Optional, `stock_search` only: the frame orientation, `landscape`, `portrait` or `square`. A provider that has no such filter is asked without it.';
 const LIMIT_DESCRIPTION = 'Optional: how many results to answer, 1 to 20 for a stock search and 1 to 20 for a music search. The order is deterministic, so a rerun answers the same list.';
 const CANDIDATE_DESCRIPTION = 'One candidate object exactly as `stock_search` or `music_search` answered it, passed on unchanged. Its media URL decides what is downloaded, and its own licence is what gets recorded.';
-const VOICE_DESCRIPTION = 'The voice to narrate with, as the narration provider names it: the installed voice id for the local voice, or the provider voice name for an API one.';
+const VOICE_DESCRIPTION = 'The voice to narrate with: the installed voice id for the local voice, the provider voice name for an API one, or the account voice id under ElevenLabs. Omit it under ElevenLabs to use the voice chosen in /video-generation, or the account catalog default.';
 const SAMPLE_DESCRIPTION = 'Optional, `narrate` only: true narrates only the first section it is given, so the voice can be checked before the whole script is spent.';
 const MIN_DURATION_DESCRIPTION = 'Optional, `music_search` only: the shortest track to accept, in seconds.';
 const MAX_DURATION_DESCRIPTION = 'Optional, `music_search` only: the longest track to accept, in seconds.';
@@ -402,6 +403,7 @@ function wireFor(deps, ctx) {
     readiness,
     probe: typeof deps.probe === 'function' ? deps.probe : durationProbe(run),
     settings,
+    voices: deps.voices !== undefined ? deps.voices : readVideoVoices({ ctx, env }),
     writeDefault: typeof deps.writeDefault === 'function'
       ? deps.writeDefault
       : (entry) => writeVideoSetting({ ...entry, ctx, env }),
@@ -821,15 +823,31 @@ async function performStockFetch({ input, wire }) {
   return recordedResult({ operation: 'stock_fetch', section, option, assets });
 }
 
+// The voice one narration speaks with: the explicit `voice`, else the provider's stored choice, else
+// the deterministic default from the provider's own catalog. Only ElevenLabs falls back to a catalog:
+// the other providers keep requiring their own voice, which is an installed id or a named pattern.
+async function resolveNarrateVoice({ input, option, wire }) {
+  if (isNonblankString(input.voice)) return input.voice;
+  if (option !== voices.ELEVENLABS) return input.voice;
+  const stored = isObject(wire.voices) ? wire.voices[voices.ELEVENLABS] : null;
+  if (stored !== null && stored !== undefined && isNonblankString(stored.id)) return stored.id;
+  const key = await wire.getKey(voices.ELEVENLABS);
+  const listed = await voices.listElevenLabsVoices({ key, fetch: wire.fetch });
+  const picked = voices.chooseDefaultVoice(listed);
+  if (picked === null) throw new WorkspaceError('voice_default_missing', voices.MESSAGES.no_voices);
+  return picked.id;
+}
+
 async function performNarrate({ input, wire }) {
   const { section, option } = await gate({ operation: 'narrate', wire });
   if (input.language !== undefined && !isLocale(input.language)) {
     refuse('language_invalid', narration.MESSAGES.language_invalid);
   }
+  const voice = await resolveNarrateVoice({ input, option, wire });
   const workspace = workspaceFor(wire, input.slug);
   const answer = await wire.narrate({
     provider: option,
-    voice: input.voice,
+    voice,
     sections: input.sections,
     sample: input.sample === true,
     language: input.language,
@@ -849,7 +867,7 @@ async function performNarrate({ input, wire }) {
     section,
     option,
     provider: isObject(answer) ? answer.provider : option,
-    voice: isObject(answer) ? answer.voice : input.voice,
+    voice: isObject(answer) ? answer.voice : voice,
     sample: input.sample === true,
     assets,
   };
@@ -1225,4 +1243,5 @@ function registerVideoAssetsTool(pi, deps) {
 module.exports = {
   createVideoAssetsTool,
   registerVideoAssetsTool,
+  resolveNarrateVoice,
 };
