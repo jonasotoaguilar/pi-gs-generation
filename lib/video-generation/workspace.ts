@@ -103,6 +103,7 @@ function workspacePaths({ root, slug }: WorkspaceSeam = {}) {
     dir,
     assetsDir: path.join(dir, 'assets'),
     rendersDir: path.join(dir, 'renders'),
+    qcDir: path.join(dir, 'qc'),
   };
 }
 
@@ -268,6 +269,7 @@ function openWorkspace({ root, slug }: WorkspaceSeam = {}) {
     dir: paths.dir,
     assetsDir: paths.assetsDir,
     rendersDir: paths.rendersDir,
+    qcDir: paths.qcDir,
     pathFor(name) {
       return path.join(paths.dir, artifactFile(name));
     },
