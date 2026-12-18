@@ -43,10 +43,10 @@ S5. Tests cover `frames` and `review` (argv and parsing through the injected run
 
 | ID | What | Specs | Commit |
 | --- | --- | --- | --- |
-| T1 | Review module: frame sampling, audio windows, review document and result text | S1, S2 | none |
-| T2 | Wire `frames`/`review` ops into `video_compose`, schema/messages/dispatch; store composition HTML on hyperframes render | S1–S3 | none |
-| T3 | Tests for frames/review + schema updates | S5 | none |
-| T4 | Skill/reference docs + verification | S4, S5 | none |
+| T1 | Review module: frame sampling, audio windows, review document and result text | S1, S2 | `edc6bdc` |
+| T2 | Wire `frames`/`review` ops into `video_compose`, schema/messages/dispatch; store composition HTML on hyperframes render | S1–S3 | `edc6bdc` |
+| T3 | Tests for frames/review + schema updates | S5 | `edc6bdc` |
+| T4 | Skill/reference docs + verification: npm test 1608/1608 (260 suites), typecheck clean, build 73 files, SKILL.md 3,690 B / 944 tok | S4, S5 | this commit |
 
 ## Log
 

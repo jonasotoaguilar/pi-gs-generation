@@ -27,6 +27,11 @@ to 15 (one meaning in one place), cutting ~4,400 reference tokens and ~19 KB whi
 types, direction/prompt dialects, platform specs, psychology, localization, image reuse, QC and
 budget routing.
 
+Re-measured after `video-production-fixes`, `elevenlabs-voice-catalog` and `video-review-tools` (new
+rules routed to references instead of growing `SKILL.md`): `SKILL.md` **3,690 B / 944 tok**;
+`references/` + `assets/` **70,803 B / 18,146 tok**; total **75,959 B / 19,401 tok**. The hard cap
+still holds.
+
 ## Files after (measured)
 
 | File | Bytes | Tokens | Read when |

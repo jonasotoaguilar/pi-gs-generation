@@ -34,7 +34,7 @@ metadata:
 3. Contract+preflight: plan.json + shape 16:9|9:16|1:1|4:5|21:9, duration_class, languages, style/tone/audience/cta, captions mode; artifacts as needed; script.<lang>/timeline.<lang>.
 4. Assets+script: 2.5 w/s, 2–7-word beats; hook first; narrate sample:true paid/long + locale; voice never invented (ElevenLabs catalog: `/video-generation` → `Text to speech` → `enter`; stored; `narrate` falls back to it or the catalog default); `music_synthesize` only under `music=synth`, else `music_search`+`music_fetch`; ducking; stills (read image skill first); Wan hero only (3 takes); one change/iter.
 5. Compose+captions: ffmpeg stills/clips/overlays vs HyperFrames UI/charts/type; shapes; captions ≤2 lines, ~42 chars, ≤20 chars/s, safe zones; HyperFrames master `captions_mode: none`; `video_compose language` variants.
-6. Verify/QC: probe ±1 s, loudness/clipping/silence + per-narration-window voice (ffmpeg volumedetect), caption owner/timing/safe zone, read sampled frames + transitions (recorded≠passed); fix cause once, rerun that check; 2 rounds/3 takes.
+6. Verify/QC: run `video_compose review` (duration ±1 s vs plan/timeline, size, streams, loudness/clipping, per-narration-window voice, duplicated captions; writes `qc/review.json` + `qc/frames/`); read the returned frames + transitions (recorded≠passed); fix cause once, rerun; 2 rounds/3 takes.
 7. Deliver/publish: targets, metadata, thumbnail via `image_generate`, sidecar captions, language variants; no upload.
 
 ## Output Contract

@@ -22,7 +22,7 @@ Requires Node `^22.19.0 || >=23.6.0` and an `ffmpeg` on `PATH` for video assembl
 | `image_generate` | Generate one image with the chosen model and save it under the session's generated-images directory. |
 | `/video-generation` | Pick the video sections: `Video`, `Text to speech`, `Music`, `Engine`, with their readiness at a glance. With `ElevenLabs` ready, `enter` opens the account's voice catalog by name (never raw ids); `enter` saves the default voice and `u` uses it in this session. `narrate` without a `voice` uses the stored voice or the catalog default. |
 | `video_assets` | Fetch the assets a video needs (stock footage, narration, music). |
-| `video_compose` | Compose the assets into a finished video. |
+| `video_compose` | Compose the assets into a finished video, sample frames into `qc/frames/`, and run the structured post-render review into `qc/review.json`. |
 
 `codex-images` and the `video-*` providers are registered on `session_start`; credentials come from `/login`, never from an
 environment variable.
