@@ -60,8 +60,8 @@ after(() => {
 const FILE_INVALID = 'The file to probe must be one file name, with no directory separator and no surrounding whitespace.';
 const FILE_MISSING = 'That file is not in the production assets or renders directory.';
 const FILE_REQUIRED = 'video_compose `probe` needs `file`: one file name inside the production assets or renders directory.';
-const OPERATION_UNKNOWN = 'video_compose takes `operation` as one of its two declarations: `probe` or `render`.';
-const PARAMETERS_REFUSED = 'video_compose takes only `operation`, `slug` and, for one operation, `file`, `html`, `quality`, `noContrast` or `language`; it has no engine, provider or option parameter, because the engine is the configured option.';
+const OPERATION_UNKNOWN = 'video_compose takes `operation` as one of `probe`, `render`, `frames` or `review`.';
+const PARAMETERS_REFUSED = 'video_compose takes only `operation`, `slug` and, for one operation, `file`, `times`, `html`, `quality`, `noContrast` or `language`; it has no engine, provider or option parameter, because the engine is the configured option.';
 const FFMPEG_REQUIRED = 'ffmpeg is not ready, and both engines encode and mux with it; install ffmpeg and configure it with /video-generation.';
 const PROBE_FAILED = 'The duration of that file could not be read with ffprobe.';
 const HTML_REQUIRED = 'The hyperframes engine renders a composition, and `html` carries none: pass the composition, or set the engine to ffmpeg with /video-generation.';
@@ -249,7 +249,7 @@ describe('the declared surface', () => {
   test('declares two operations and no engine, provider or option parameter', () => {
     const { tool } = makeTool();
     const schema = tool.parameters;
-    assert.deepEqual(Object.keys(schema.properties).sort(), ['file', 'html', 'language', 'noContrast', 'operation', 'quality', 'slug']);
+    assert.deepEqual(Object.keys(schema.properties).sort(), ['file', 'html', 'language', 'noContrast', 'operation', 'quality', 'slug', 'times']);
     for (const banned of ['engine', 'provider', 'option', 'model', 'resource', 'sections']) {
       assert.equal(
         Object.prototype.hasOwnProperty.call(schema.properties, banned),
@@ -257,7 +257,7 @@ describe('the declared surface', () => {
         `the schema takes no \`${banned}\` parameter`,
       );
     }
-    assert.deepEqual(schema.properties.operation.enum, ['probe', 'render']);
+    assert.deepEqual(schema.properties.operation.enum, ['probe', 'render', 'frames', 'review']);
     assert.deepEqual(schema.properties.quality.enum, ['draft', 'standard', 'high']);
     assert.equal(schema.properties.quality.type, 'string');
     assert.equal(schema.properties.quality.optional, true);
@@ -273,7 +273,7 @@ describe('the declared surface', () => {
 
   test('refuses a request the schema cannot carry, naming what it takes', async () => {
     const { tool, calls } = makeTool();
-    assert.equal(refusal(await call(tool, { slug: SLUG })), 'video_compose needs `operation`: `probe` reads the duration of one file and `render` composes the production.');
+    assert.equal(refusal(await call(tool, { slug: SLUG })), 'video_compose needs `operation`: `probe` or `frames` read a file, `render` composes the production and `review` checks a render.');
     assert.equal(refusal(await call(tool, { operation: 'encode', slug: SLUG })), OPERATION_UNKNOWN);
     assert.equal(refusal(await call(tool, { operation: 'probe' })), 'video_compose needs `slug`: the one-segment name of the production it works in.');
     assert.equal(refusal(await call(tool, { operation: 'probe', slug: SLUG })), FILE_REQUIRED);
@@ -667,7 +667,8 @@ describe('render: the HyperFrames engine', () => {
     assert.equal(result.details.determinism, DETERMINISM_NOT_GUARANTEED);
     assert.equal(result.details.engine, 'hyperframes');
     assert.match(text, /determinism: not guaranteed/);
-    assert.deepEqual(rendersOf(workspaceRoot), ['final.mp4'], 'the engine workspace and its scratch are gone');
+    assert.deepEqual(rendersOf(workspaceRoot), ['composition.html', 'final.mp4'], 'the engine workspace and its scratch are gone, and the composition HTML is kept');
+    assert.equal(fs.readFileSync(path.join(workspaceRoot, SLUG, 'renders', 'composition.html'), 'utf8'), '<html>composed</html>');
     assert.equal(fs.existsSync(engine.directory), false, 'the engine workspace outside the project is removed');
   });
 

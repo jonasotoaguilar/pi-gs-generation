@@ -80,11 +80,12 @@ const { createReadiness } = require('./readiness.ts');
 const composeVideo = require('./compose/video.ts');
 const composeAudio = require('./compose/audio.ts');
 const composeHyperframes = require('./compose/hyperframes.ts');
+const review = require('./review.ts');
 
 const TOOL_NAME = 'video_compose';
 const TOOL_LABEL = 'Video compose';
-const OPERATIONS = Object.freeze(['probe', 'render']);
-const ACCEPTED_PARAMETERS = Object.freeze(['operation', 'slug', 'file', 'html', 'quality', 'noContrast', 'language']);
+const OPERATIONS = Object.freeze(['probe', 'render', 'frames', 'review']);
+const ACCEPTED_PARAMETERS = Object.freeze(['operation', 'slug', 'file', 'times', 'html', 'quality', 'noContrast', 'language']);
 // The render qualities are the ENGINE's own closed set, read from the engine module rather than
 // restated here: a second copy could accept a value the engine refuses, or drop one it takes.
 const RENDER_QUALITIES = Object.freeze([...composeHyperframes.QUALITIES]);
@@ -121,11 +122,11 @@ const DETERMINISM_NOTE = Object.freeze({
 // command output, no key and no raw caller value is ever formatted in, and each says what the
 // caller can do about it.
 const COMPOSE_MESSAGES = Object.freeze({
-  operation_required: `video_compose needs \`operation\`: \`${OPERATIONS[0]}\` reads the duration of one file and \`${OPERATIONS[1]}\` composes the production.`,
-  operation_unknown: 'video_compose takes `operation` as one of its two declarations: `probe` or `render`.',
+  operation_required: 'video_compose needs `operation`: `probe` or `frames` read a file, `render` composes the production and `review` checks a render.',
+  operation_unknown: 'video_compose takes `operation` as one of `probe`, `render`, `frames` or `review`.',
   slug_required: 'video_compose needs `slug`: the one-segment name of the production it works in.',
   parameters_refused:
-    'video_compose takes only `operation`, `slug` and, for one operation, `file`, `html`, `quality`, `noContrast` or `language`; it has no engine, provider or option parameter, because the engine is the configured option.',
+    'video_compose takes only `operation`, `slug` and, for one operation, `file`, `times`, `html`, `quality`, `noContrast` or `language`; it has no engine, provider or option parameter, because the engine is the configured option.',
   language_invalid:
     'video_compose `render` takes `language` as a locale such as `es` or `pt-BR`.',
   localized_timeline_missing:
@@ -150,6 +151,11 @@ const COMPOSE_MESSAGES = Object.freeze({
     'video_compose `render` takes `quality` as one of `draft`, `standard` or `high` for the hyperframes engine.',
   no_contrast_invalid: 'video_compose `render` takes `noContrast` as a boolean.',
   asset_unlisted: 'The timeline references an asset the assets manifest does not list.',
+  frames_times_invalid: 'video_compose `frames` takes `times` as a list of non-negative seconds.',
+  frames_failed: 'A frame could not be sampled from that file.',
+  review_failed: 'The review did not finish: ffmpeg reported a failure.',
+  review_probe_failed: 'The audio or the stream information of that file could not be read.',
+  review_write_failed: 'The review document could not be written, so nothing was recorded.',
   render_failed: 'The render did not finish: the engine reported a failure.',
 });
 
@@ -193,11 +199,13 @@ const DESCRIPTION = [
   'Captions follow the timeline: `burn` burns them with ffmpeg, `sidecar` and `both` write `renders/final.srt` (or `final.<language>.srt`), `none` omits them, and HyperFrames never burns timeline captions; `render.json` records the mode, whether captions burned, and the sidecar path when written.',
   'There is no engine parameter: the render uses the engine this project configured in `/video-generation` — `ffmpeg`, which composes the timeline deterministically, or `hyperframes`, which renders a composition and does not guarantee the same bytes twice.',
   '`render` refuses before doing anything when the `engine` section or ffmpeg is not ready, naming the remedy; pass `html` only for a hyperframes render, and `quality` or `noContrast` only to change what that engine does by default.',
+  'After rendering, `frames` samples still frames of a file into `qc/frames/` and returns their paths so they can be read with the eye, and `review` runs the structured post-render checks — duration against plan and timeline, picture size, audio stream, whole-file loudness and clipping, per-narration-window voice, sampled frames and duplicated captions — writing `qc/review.json` with a round number and returning pass/fail findings with evidence.',
 ].join(' ');
 
-const OPERATION_DESCRIPTION = '`probe` reads one file\'s duration and size; `render` composes the timeline of the production with the configured engine.';
+const OPERATION_DESCRIPTION = '`probe` reads one file\'s duration and size; `render` composes the timeline of the production with the configured engine; `frames` samples still frames into the production `qc/frames/` directory; `review` runs the structured post-render checks and writes `qc/review.json`.';
 const SLUG_DESCRIPTION = 'The production slug: one path segment of lowercase letters, digits, dashes and dots, the name of its directory in the video workspace.';
-const FILE_DESCRIPTION = 'For `probe`: one file name inside the production\'s `assets/` or `renders/` directory — no directory, no separator.';
+const FILE_DESCRIPTION = 'For `probe`, `frames` or `review`: one file name inside the production\'s `assets/` or `renders/` directory — no directory, no separator. `frames` and `review` default to `final.mp4`.';
+const TIMES_DESCRIPTION = 'For `frames` or `review`: optional list of non-negative seconds to sample; omit it to use each timeline segment\'s edges and midpoint.';
 const HTML_DESCRIPTION = 'For a `render` with the hyperframes engine: the composition HTML. ffmpeg takes none, because it composes the timeline itself.';
 const QUALITY_DESCRIPTION = 'For a `render` with the hyperframes engine: `draft`, `standard` or `high`. Omit it and the engine renders at `standard`.';
 const NO_CONTRAST_DESCRIPTION = 'For a `render` with the hyperframes engine: `true` skips the contrast check of `validate`. Omit it and the check runs.';
@@ -209,6 +217,7 @@ const PARAMETERS = Object.freeze({
     operation: { type: 'string', enum: [...OPERATIONS], description: OPERATION_DESCRIPTION },
     slug: { type: 'string', description: SLUG_DESCRIPTION },
     file: { type: 'string', optional: true, description: FILE_DESCRIPTION },
+    times: { type: 'array', items: { type: 'number' }, optional: true, description: TIMES_DESCRIPTION },
     html: { type: 'string', optional: true, description: HTML_DESCRIPTION },
     quality: { type: 'string', enum: [...RENDER_QUALITIES], optional: true, description: QUALITY_DESCRIPTION },
     noContrast: { type: 'boolean', optional: true, description: NO_CONTRAST_DESCRIPTION },
@@ -243,13 +252,38 @@ function readRequest(params) {
     return { ok: false, message: COMPOSE_MESSAGES.language_invalid };
   }
   if (operation === 'probe') {
-    if (input.language !== undefined) return { ok: false, message: COMPOSE_MESSAGES.parameters_refused };
+    if (input.language !== undefined || input.times !== undefined) return { ok: false, message: COMPOSE_MESSAGES.parameters_refused };
     if (input.file === undefined) return { ok: false, message: COMPOSE_MESSAGES.file_required };
     // ONE file name, measured by the same rule the timeline applies to a segment's `file`: no
     // separator of either kind, no `.`/`..`, no NUL and no surrounding whitespace.
     if (!isSegmentFile(input.file)) return { ok: false, message: COMPOSE_MESSAGES.file_invalid };
     return { ok: true, operation, slug: input.slug, file: input.file };
   }
+  if (operation === 'frames' || operation === 'review') {
+    if (input.html !== undefined || input.quality !== undefined || input.noContrast !== undefined || input.language !== undefined) {
+      return { ok: false, message: COMPOSE_MESSAGES.parameters_refused };
+    }
+    if (input.file !== undefined && !isSegmentFile(input.file)) {
+      return { ok: false, message: COMPOSE_MESSAGES.file_invalid };
+    }
+    let times;
+    if (input.times !== undefined) {
+      const valid = Array.isArray(input.times)
+        && input.times.length > 0
+        && input.times.length <= review.MAX_FRAMES
+        && input.times.every((value) => isFiniteNumber(value) && value >= 0);
+      if (!valid) return { ok: false, message: COMPOSE_MESSAGES.frames_times_invalid };
+      times = input.times.map((value) => review.seconds(value));
+    }
+    return {
+      ok: true,
+      operation,
+      slug: input.slug,
+      file: input.file === undefined ? FINAL_NAME : input.file,
+      times,
+    };
+  }
+  if (input.times !== undefined) return { ok: false, message: COMPOSE_MESSAGES.parameters_refused };
   if (input.html !== undefined && !isNonblankString(input.html)) {
     return { ok: false, message: COMPOSE_MESSAGES.html_invalid };
   }
@@ -457,6 +491,295 @@ function probeText(file, info) {
   return lines.join('\n');
 }
 
+// One child through the injected runner for the review paths (ffmpeg volumedetect/frames and the
+// stream list): fixed argv, timeout, never retried, and both streams returned for parsing.
+async function runTool(run, bin, argv, timeoutMs, code, message) {
+  if (typeof run !== 'function') {
+    throw new WorkspaceError('probe_runner_invalid', COMPOSE_MESSAGES.probe_runner_invalid);
+  }
+  let outcome;
+  try {
+    outcome = await run(bin, argv, { timeoutMs });
+  } catch {
+    throw new WorkspaceError(code, message);
+  }
+  const error = isObject(outcome) ? outcome.error : undefined;
+  if (!isObject(outcome) || outcome.status !== 0 || (error !== null && error !== undefined)) {
+    throw new WorkspaceError(code, message);
+  }
+  return {
+    stdout: typeof outcome.stdout === 'string' ? outcome.stdout : '',
+    stderr: typeof outcome.stderr === 'string' ? outcome.stderr : '',
+  };
+}
+
+async function readStreamTypes(run, file) {
+  const answer = await runTool(run, FFPROBE, review.streamsArgv(file), PROBE_TIMEOUT_MS, 'review_probe_failed', COMPOSE_MESSAGES.review_probe_failed);
+  return review.parseStreams(answer.stdout);
+}
+
+async function measureVolume(run, file, start?: number, end?: number) {
+  const answer = await runTool(run, FFMPEG, review.volumedetectArgv(file, start, end), PROBE_TIMEOUT_MS, 'review_probe_failed', COMPOSE_MESSAGES.review_probe_failed);
+  const volume = review.parseVolumedetect(answer.stderr);
+  if (volume.mean === null && volume.max === null) {
+    throw new WorkspaceError('review_probe_failed', COMPOSE_MESSAGES.review_probe_failed);
+  }
+  return volume;
+}
+
+async function extractFrames({ run, workspace, input, times }) {
+  const framesDir = path.join(workspace.qcDir, 'frames');
+  try {
+    fs.mkdirSync(framesDir, { recursive: true, mode: 0o700 });
+  } catch {
+    throw new WorkspaceError('frames_failed', COMPOSE_MESSAGES.frames_failed);
+  }
+  const frames = [];
+  for (let index = 0; index < times.length; index += 1) {
+    const time = times[index];
+    const output = path.join(framesDir, review.frameName(index, time));
+    await runTool(run, FFMPEG, review.framesArgv(input, time, output), review.FRAME_TIMEOUT_MS, 'frames_failed', COMPOSE_MESSAGES.frames_failed);
+    frames.push({ time, path: output });
+  }
+  return frames;
+}
+
+// The default sample times for a file with no timeline: the middle three quarters of its length.
+function defaultSampleTimes(duration) {
+  if (!isFiniteNumber(duration) || duration <= 0) return [0];
+  const middle = seconds(duration / 2);
+  const end = seconds(Math.max(0, duration - 0.5));
+  return [...new Set([seconds(Math.min(0.5, duration / 4)), middle, end])].sort((a, b) => a - b);
+}
+
+// The text lines of a sidecar SRT: each cue's spoken text with its wrapping collapsed, which is what
+// the composition HTML would draw if it drew the same caption.
+function srtCueTexts(text) {
+  if (typeof text !== 'string') return [];
+  const cues = [];
+  for (const block of text.replace(/\r\n/g, '\n').split(/\n\n+/)) {
+    const lines = block.split('\n').map((line) => line.trim()).filter((line) => line !== '');
+    if (lines.length === 0) continue;
+    const start = /^\d+$/.test(lines[0]) ? 1 : 0;
+    if (start >= lines.length || !lines[start].includes('-->')) continue;
+    const cue = lines.slice(start + 1).join(' ').replace(/\s+/g, ' ').trim();
+    if (cue !== '') cues.push(cue);
+  }
+  return cues;
+}
+
+async function performFrames({ request, seams }) {
+  try {
+    const state = await seams.probe(FFMPEG);
+    if (state !== 'ready') return failure(COMPOSE_MESSAGES.ffmpeg_required);
+    const workspace = openWorkspace({ root: seams.roots.workspaceRoot, slug: request.slug });
+    const located = locateFile({ workspace, file: request.file });
+    let times = request.times;
+    if (times === undefined) {
+      if (workspace.exists('timeline')) {
+        try {
+          times = review.sampleTimesFromTimeline(workspace.read('timeline'));
+        } catch {
+          times = [];
+        }
+      }
+      if (times === undefined || times.length === 0) {
+        const info = await readInfo(seams.run, located.path);
+        times = defaultSampleTimes(info.duration);
+      }
+    }
+    const frames = await extractFrames({ run: seams.run, workspace, input: located.path, times });
+    const lines = [`video_compose · frames · ${located.file}`];
+    for (const frame of frames) lines.push(`${seconds(frame.time)} s: ${frame.path}`);
+    return {
+      content: [{ type: 'text', text: lines.join('\n') }],
+      details: {
+        operation: 'frames',
+        file: located.file,
+        frames: frames.map((frame) => ({ time: frame.time, path: frame.path })),
+      },
+    };
+  } catch (error) {
+    return failure(refusalMessage(error, 'frames'));
+  }
+}
+
+async function performReview({ request, seams }) {
+  try {
+    const state = await seams.probe(FFMPEG);
+    if (state !== 'ready') return failure(COMPOSE_MESSAGES.ffmpeg_required);
+    const workspace = openWorkspace({ root: seams.roots.workspaceRoot, slug: request.slug });
+    const located = locateFile({ workspace, file: request.file });
+    const info = await readInfo(seams.run, located.path);
+    const streams = await readStreamTypes(seams.run, located.path);
+
+    let plan = null;
+    if (workspace.exists('plan')) {
+      try { plan = workspace.read('plan'); } catch { plan = null; }
+    }
+    let timeline = null;
+    if (workspace.exists('timeline')) {
+      try { timeline = validateTimeline(workspace.read('timeline')); } catch { timeline = null; }
+    }
+    let composed = null;
+    let audio = null;
+    const entries = new Map();
+    if (timeline !== null) {
+      composed = timelineDuration(timeline);
+      audio = readTimelineAudio(timeline.audio);
+      if (workspace.exists('assets')) {
+        const manifest = workspace.read('assets');
+        for (const entry of Array.isArray(manifest.assets) ? manifest.assets : []) {
+          if (isObject(entry) && isNonblankString(entry.id)) entries.set(entry.id, entry);
+        }
+      }
+    }
+
+    const checks = [];
+    const findings = [];
+    const record = (name, status, detail) => checks.push({ name, status, detail });
+    const fail = (code, message, extra = {}) => findings.push({ code, message, ...extra });
+
+    if (isObject(plan) && isFiniteNumber(plan.target_duration)) {
+      const ok = info.duration !== null && Math.abs(info.duration - plan.target_duration) <= review.DURATION_TOLERANCE_S;
+      const detail = `file ${info.duration === null ? 'unknown' : `${seconds(info.duration)} s`} vs plan ${seconds(plan.target_duration)} s (tolerance ±${review.DURATION_TOLERANCE_S} s)`;
+      record('duration_plan', ok ? 'pass' : 'fail', detail);
+      if (!ok) fail('duration_plan', `Duration is off plan: ${detail}.`);
+    } else {
+      record('duration_plan', 'skipped', 'no plan.json target_duration in this production');
+    }
+
+    if (composed !== null) {
+      const ok = info.duration !== null && Math.abs(info.duration - composed) <= review.DURATION_TOLERANCE_S;
+      const detail = `file ${info.duration === null ? 'unknown' : `${seconds(info.duration)} s`} vs composed timeline ${seconds(composed)} s`;
+      record('duration_timeline', ok ? 'pass' : 'fail', detail);
+      if (!ok) fail('duration_timeline', `Duration is off the timeline: ${detail}.`);
+    } else {
+      record('duration_timeline', 'skipped', 'no timeline.json in this production');
+    }
+
+    if (timeline !== null) {
+      const ok = info.width === timeline.width && info.height === timeline.height;
+      const detail = `file ${info.width}x${info.height} vs timeline ${timeline.width}x${timeline.height}`;
+      record('size', ok ? 'pass' : 'fail', detail);
+      if (!ok) fail('size', `Picture size does not match the timeline: ${detail}.`);
+    } else {
+      record('size', 'skipped', 'no timeline.json in this production');
+    }
+
+    if (audio !== null) {
+      const ok = streams.includes('audio');
+      record('audio_stream', ok ? 'pass' : 'fail', `streams: ${streams.join(', ') || 'none'}`);
+      if (!ok) fail('audio_stream', 'The timeline declares narration or music and the file has no audio stream.');
+    } else {
+      record('audio_stream', 'skipped', 'the timeline declares no audio');
+    }
+
+    const whole = await measureVolume(seams.run, located.path);
+    {
+      const ok = whole.max !== null && whole.max <= review.CLIPPING_MAX_DB;
+      const detail = `mean ${whole.mean === null ? 'unknown' : whole.mean} dB, max ${whole.max === null ? 'unknown' : whole.max} dB (clipping risk above ${review.CLIPPING_MAX_DB} dB)`;
+      record('clipping', ok ? 'pass' : 'fail', detail);
+      if (!ok) fail('audio_clipping', `Peak volume reaches clipping risk: ${detail}.`);
+    }
+
+    if (audio !== null && audio.narration.length > 0) {
+      const timelineEnd = composed !== null ? composed : (info.duration ?? 0);
+      const windows = review.narrationWindows({ timeline, audio, entryById: (id) => entries.get(id) ?? null, timelineEnd });
+      for (const window of windows) {
+        const volume = await measureVolume(seams.run, located.path, window.start, window.end);
+        const ok = volume.mean !== null && volume.mean > review.NARRATION_MEAN_FLOOR_DB;
+        const detail = `narration window ${seconds(window.start)}–${seconds(window.end)} s mean ${volume.mean === null ? 'unknown' : volume.mean} dB, max ${volume.max === null ? 'unknown' : volume.max} dB (voice floor ${review.NARRATION_MEAN_FLOOR_DB} dB)`;
+        record('narration', ok ? 'pass' : 'fail', detail);
+        if (!ok) {
+          fail('narration_missing', `Narration window ${seconds(window.start)}–${seconds(window.end)} s is at or below the voice floor: ${detail}.`, { start: window.start, end: window.end });
+        }
+      }
+    } else {
+      record('narration', 'skipped', 'the timeline declares no narration windows');
+    }
+
+    let captions = { name: 'captions_owner', status: 'skipped', detail: 'no hyperframes sidecar in render.json' };
+    if (workspace.exists('render')) {
+      let renderDoc = null;
+      try { renderDoc = workspace.read('render'); } catch { renderDoc = null; }
+      if (isObject(renderDoc) && renderDoc.engine === 'hyperframes' && isNonblankString(renderDoc.captions)) {
+        const htmlPath = path.join(workspace.rendersDir, 'composition.html');
+        if (fs.existsSync(htmlPath) && fs.existsSync(renderDoc.captions)) {
+          const html = fs.readFileSync(htmlPath, 'utf8');
+          const cues = srtCueTexts(fs.readFileSync(renderDoc.captions, 'utf8'));
+          const duplicated = review.duplicatedCaptionCues({ html, cueTexts: cues });
+          if (duplicated.length > 0) {
+            captions = { name: 'captions_owner', status: 'fail', detail: `${duplicated.length} sidecar cue(s) are also drawn in the composition HTML` };
+            fail('captions_duplicated', `${duplicated.length} sidecar cue(s) are also drawn in the composition HTML; keep one caption owner (captions_mode none for a HyperFrames master with HTML captions).`);
+          } else {
+            captions = { name: 'captions_owner', status: 'pass', detail: 'no sidecar cue text is drawn in the composition HTML' };
+          }
+        } else {
+          captions = { name: 'captions_owner', status: 'skipped', detail: 'the composition HTML is not recorded for this render' };
+        }
+      }
+    }
+    checks.push(captions);
+
+    let times = request.times;
+    if (times === undefined) {
+      times = timeline !== null ? review.sampleTimesFromTimeline(timeline) : [];
+      if (times.length === 0) times = defaultSampleTimes(info.duration);
+    }
+    const frames = await extractFrames({ run: seams.run, workspace, input: located.path, times });
+    record('frames', 'pass', `${frames.length} sampled into qc/frames/`);
+
+    const reviewPath = path.join(workspace.qcDir, 'review.json');
+    let previous = null;
+    try {
+      if (fs.existsSync(reviewPath)) previous = JSON.parse(fs.readFileSync(reviewPath, 'utf8'));
+    } catch {
+      previous = null;
+    }
+    const round = isObject(previous) && Number.isInteger(previous.round) ? previous.round + 1 : 1;
+    const document = {
+      file: located.file,
+      round,
+      ok: findings.length === 0,
+      checks,
+      findings,
+      frames: frames.map((frame) => ({ time: frame.time, file: path.relative(workspace.dir, frame.path) })),
+    };
+    try {
+      fs.mkdirSync(workspace.qcDir, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(reviewPath, `${JSON.stringify(document, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
+    } catch {
+      throw new WorkspaceError('review_write_failed', COMPOSE_MESSAGES.review_write_failed);
+    }
+
+    const lines = [
+      `video_compose · review · ${located.file}`,
+      `round ${round} of 2 · ${document.ok ? 'pass' : `${findings.length} finding(s)`}`,
+    ];
+    for (const check of checks) lines.push(`- ${check.name}: ${check.status} · ${check.detail}`);
+    for (const finding of findings) lines.push(`finding ${finding.code}: ${finding.message}`);
+    lines.push(`frames: ${frames.length} in qc/frames/`);
+    for (const frame of frames) lines.push(`  ${seconds(frame.time)} s: ${frame.path}`);
+    lines.push(`review: ${reviewPath}`);
+    return {
+      content: [{ type: 'text', text: lines.join('\n') }],
+      details: {
+        operation: 'review',
+        file: located.file,
+        ok: document.ok,
+        round,
+        checks,
+        findings,
+        frames: frames.map((frame) => frame.path),
+        review: reviewPath,
+      },
+    };
+  } catch (error) {
+    return failure(refusalMessage(error, 'review'));
+  }
+}
+
 // The manifest entries the timeline really references — a segment by its `file`, the audio by its
 // asset `id` — each one VERIFIED against its recorded digest before an engine sees it. An entry the
 // manifest does not list is refused instead of being looked for on disk, so a render can never pick
@@ -599,6 +922,12 @@ async function performRender({ request, seams }) {
         entryById,
       });
       if (rendered.failure !== undefined) return rendered.failure;
+      // Keep the exact composition HTML so `review` can inspect it later (caption ownership check).
+      try {
+        fs.writeFileSync(path.join(workspace.rendersDir, 'composition.html'), request.html, { encoding: 'utf8', mode: 0o600 });
+      } catch {
+        // A review reports the caption-owner check as skipped when the HTML is absent.
+      }
     }
 
     let sidecar = null;
@@ -796,7 +1125,10 @@ function renderText({ engine, output, duration, determinism, language, captionsM
 // refusals is reported by the operation it broke, never by its own text.
 function refusalMessage(error, operation) {
   if (error instanceof WorkspaceError) return error.message;
-  return operation === 'probe' ? COMPOSE_MESSAGES.probe_failed : COMPOSE_MESSAGES.render_failed;
+  if (operation === 'probe') return COMPOSE_MESSAGES.probe_failed;
+  if (operation === 'frames') return COMPOSE_MESSAGES.frames_failed;
+  if (operation === 'review') return COMPOSE_MESSAGES.review_failed;
+  return COMPOSE_MESSAGES.render_failed;
 }
 
 // A scratch name inside `renders/`: generated here, never a name an artifact declares, and the
@@ -884,9 +1216,10 @@ async function executeVideoCompose({ deps, params, ctx }) {
   } catch (error) {
     return failure(refusalMessage(error, request.operation));
   }
-  return request.operation === 'probe'
-    ? performProbe({ request, seams })
-    : performRender({ request, seams });
+  if (request.operation === 'probe') return performProbe({ request, seams });
+  if (request.operation === 'frames') return performFrames({ request, seams });
+  if (request.operation === 'review') return performReview({ request, seams });
+  return performRender({ request, seams });
 }
 
 // One tool, one registration, and no switch: the schema is fixed when the tool registers, and
